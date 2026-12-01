@@ -484,3 +484,13 @@ input[type=date] { color-scheme: inherit; }
 .custom-color input[type="color"], .option-row .option-extra input.option-hex { width: 40px; min-width: 40px; height: 40px; padding: 2px; border-radius: 10px; border: 1px solid var(--line-strong); background: transparent; flex: none; cursor: pointer; }
 .custom-color input[type="text"] { flex: 1; min-width: 0; min-height: 40px; font-size: 13px; }
 .custom-color input[dir="ltr"] { max-width: 96px; }
+
+/* 🧭 visits one by one */
+.journeys { display: flex; flex-direction: column; gap: 8px; }
+.journey { border: 1px solid var(--line-strong); border-radius: 12px; padding: 10px; }
+.journey.ordered { border-color: var(--primary); }
+.journey-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.journey-head small { color: var(--muted); }
+.journey-steps { display: flex; flex-wrap: wrap; gap: 4px; }
+.journey-steps span { font-size: 11px; padding: 3px 7px; border-radius: 999px; background: var(--inset); }
+.journey-steps span + span::before { content: "← "; color: var(--muted); }

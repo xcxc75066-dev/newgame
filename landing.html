@@ -172,6 +172,15 @@
       } catch (_) { /* statistics never break the page */ }
     }
 
+    // 🧭 the visitor's path on this page, step by step (each step once, with the seconds since opening)
+    const pageOpened = Date.now();
+    const stepsDone = new Set();
+    function step(name) {
+      if (stepsDone.has(name) || !product) return;
+      stepsDone.add(name);
+      track('step', { product: product.proId, value: name, num: Math.min(3600, Math.round((Date.now() - pageOpened) / 1000)) });
+    }
+
     if (!product) {
       page.append(el('div', { class: 'missing' }, el('h1', { text: 'هذا المنتج غير متوفر حالياً' }), el('a', { class: 'cta', href: '/' }, 'تصفح المتجر')));
       return;
@@ -201,7 +210,9 @@
       const toggle = () => { video.muted = !video.muted; sound.textContent = video.muted ? '🔇 شغّل الصوت' : '🔊 أوقف الصوت'; video.play().catch(() => {}); };
       sound.addEventListener('click', toggle);
       video.addEventListener('click', toggle);
-      video.addEventListener('playing', () => track('video', { product: pid, value: 'play' }), { once: true });
+      video.addEventListener('playing', () => { track('video', { product: pid, value: 'play' }); step('video_play'); }, { once: true });
+      sound.addEventListener('click', () => step('video_sound'));
+      video.addEventListener('timeupdate', () => { if (video.duration && video.currentTime / video.duration > 0.9) step('video_end'); });
       top.push(el('div', { class: 'media' }, video, sound));
     } else if (photos[0]) {
       top.push(photoBox(photos.shift(), 1));
@@ -211,7 +222,7 @@
       el('h1', { text: product.title }),
       el('div', { class: 'price' }, el('b', { text: money(product.price), id: 'heroPrice' }), oldPrice ? el('s', { text: money(oldPrice) }) : null),
       el('p', { class: 'promise', text: '🚚 التوصيل مجاني · 💵 الدفع عند الاستلام' }),
-      el('div', { class: 'trust' }, el('span', { text: '🛡️ ضمان 15 يوماً' }), el('span', { text: '↩️ إرجاع خلال 7 أيام' }), el('span', { text: '⏱️ 24–48 ساعة' })),
+      el('div', { class: 'trust' }, el('span', { text: '🛡️ ضمان 15 يوماً' })),
       el('a', { class: 'cta', href: '#order', id: 'topBtn' }, 'اطلب الآن، وادفع عند الاستلام')
     );
     page.append(...top);
@@ -260,7 +271,7 @@
           const button = el('button', {
             type: 'button', class: `choice${swatch ? ' swatch' : ''}${oi === chosen[gi] ? ' on' : ''}`, disabled: !!o.soldOut,
             'aria-pressed': String(oi === chosen[gi]), title: o.name,
-            onclick: () => { chosen[gi] = oi; draw(); refresh(); }
+            onclick: () => { chosen[gi] = oi; draw(); refresh(); step('option'); }
           });
           if (swatch) button.append(el('i', { style: `background:${o.hex}` }), el('small', { text: o.name }));
           else button.textContent = o.name + (Number(o.priceAdd) ? ` (+${o.priceAdd})` : '');
@@ -277,9 +288,9 @@
       ...groupBoxes,
       name, phone, address,
       el('div', { class: 'qty' }, el('span', { text: 'الكمية' }), el('div', {},
-        el('button', { type: 'button', 'aria-label': 'أنقص', text: '−', onclick: () => { qty = Math.max(1, qty - 1); refresh(); } }),
+        el('button', { type: 'button', 'aria-label': 'أنقص', text: '−', onclick: () => { qty = Math.max(1, qty - 1); refresh(); step('quantity'); } }),
         qtyValue,
-        el('button', { type: 'button', 'aria-label': 'أضف', text: '+', onclick: () => { qty = Math.min(99, qty + 1); refresh(); } }))),
+        el('button', { type: 'button', 'aria-label': 'أضف', text: '+', onclick: () => { qty = Math.min(99, qty + 1); refresh(); step('quantity'); } }))),
       el('div', { class: 'total' }, el('span', { text: 'المجموع (التوصيل مجاني)' }), totalValue),
       stockLine, submit, error,
       el('p', { class: 'note', text: '🚚 يصلك طلبك خلال 24 إلى 48 ساعة · لا تدفع حتى تستلم' }));
@@ -295,6 +306,9 @@
     // ---------------- sending the order
     let started = false;
     form.addEventListener('focusin', () => { if (!started) { started = true; track('checkout_open'); } });
+    name.addEventListener('input', () => step('typed_name'));
+    phone.addEventListener('input', () => step('typed_phone'));
+    address.addEventListener('input', () => step('typed_address'));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       error.textContent = '';
@@ -304,7 +318,8 @@
       if (name.value.trim().length < 2) { problems.push('اكتب اسمك الكامل'); name.classList.add('bad'); }
       if (digits.length < 9 || digits.length > 14) { problems.push('رقم الهاتف غير صحيح'); phone.classList.add('bad'); }
       if (address.value.trim().length < 3) { problems.push('اكتب المدينة والعنوان'); address.classList.add('bad'); }
-      if (problems.length) { error.textContent = problems.join(' · '); return; }
+      step('submit');
+      if (problems.length) { error.textContent = problems.join(' · '); step('form_error'); return; }
       submit.disabled = true;
       submit.textContent = 'جارٍ الإرسال…';
       track('add_to_cart', { product: pid });
@@ -322,6 +337,7 @@
         const response = await fetch('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || data.message || '');
+        step('order');
         form.replaceChildren(el('div', { class: 'done' },
           el('b', { text: '✅ تم استلام طلبك، شكراً لك!' }),
           el('p', { text: `رقم الطلب: ${data.order_number || ''}` }),
@@ -330,6 +346,7 @@
         form.scrollIntoView({ block: 'center' });
       } catch (err) {
         const text = String(err.message || '');
+        step('send_failed');
         error.textContent = /stock|out of|رفض|sold/i.test(text) ? 'نفد المخزون أو تغيّر السعر. حدّث الصفحة وحاول مرة أخرى.'
           : 'تعذّر إرسال الطلب. تحقق من الإنترنت وحاول مرة أخرى، أو راسلنا على واتساب.';
         submit.disabled = stock === 0;
@@ -354,6 +371,23 @@
 
     // ---------------- statistics: the visit, the product, the time on it
     track('product_view', { product: pid }); // also records the visit when the session is new
+    step('open');
+    const scrollMarks = [25, 50, 75, 100];
+    const onScroll = () => {
+      const max = document.documentElement.scrollHeight - innerHeight;
+      const pct = max > 0 ? (scrollY / max) * 100 : 100;
+      scrollMarks.forEach((m) => { if (pct >= m - 2) step(`scroll_${m}`); });
+      if (seen >= 2) step('photo_2');
+      if (photos.length && seen >= photos.length + 1) step('photos_all');
+    };
+    addEventListener('scroll', onScroll, { passive: true });
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting) step('form_seen'); }), { threshold: 0.3 }).observe(form);
+    }
+    document.getElementById('topBtn')?.addEventListener('click', () => step('top_button'));
+    stickyBtn.addEventListener('click', () => step('sticky_button'));
+    document.querySelectorAll('.faq summary').forEach((sm) => sm.addEventListener('click', () => step('faq'))); // a tap, not the one open at start
+    document.querySelector('.faq a[href^="https://wa.me"]')?.addEventListener('click', () => step('whatsapp'));
     let ms = 0, since = document.visibilityState === 'visible' ? Date.now() : 0, sent = 0;
     const flush = () => {
       if (since) { ms += Date.now() - since; since = document.visibilityState === 'visible' ? Date.now() : 0; }
@@ -361,7 +395,7 @@
       if (seconds >= 2) { track('product_time', { product: pid, num: Math.min(seconds, 600), value: String(Math.min(seen, 20)) }); sent += seconds; }
     };
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); else since = Date.now(); });
-    window.addEventListener('pagehide', flush);
+    window.addEventListener('pagehide', () => { flush(); if (!ordered) step('left'); });
 
     // ---------------- back from an ad: one short question (10 s or more, no order), then the shop
     const openedAt = Date.now();
@@ -421,6 +455,7 @@
     }
     window.addEventListener('popstate', (event) => {
       if (!(event.state && event.state.amaniShop)) return;
+      step('back');
       if (sheet) { goShop(); return; }                 // back again while the question is open: leave it
       if (askable()) {
         try { history.pushState({ amaniLanding: true }, '', landingUrl); } catch (_) { /* ignore */ }

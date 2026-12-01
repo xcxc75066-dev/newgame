@@ -565,10 +565,15 @@ class Handler(BaseHTTPRequestHandler):
             self._not_found()
             return
         body = target.read_bytes()
+        if name == "index.html":
+            # Version every css/js link so a phone never keeps an old copy after an update.
+            version = static_version()
+            body = re.sub(rb'(static/[A-Za-z0-9_.-]+\.(?:js|css))"', lambda m: m.group(1) + b"?v=" + version + b'"', body)
         ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript", "image/svg+xml"):
             ctype += "; charset=utf-8"
-        cache = "no-cache" if name == "index.html" else "public, max-age=300"
+        versioned = "v=" in (urlparse(self.path).query or "")
+        cache = "public, max-age=31536000, immutable" if versioned else "no-cache"
         self._headers(200, ctype, len(body), {"Cache-Control": cache})
         self.wfile.write(body)
 
@@ -613,6 +618,16 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         finally:
             self.app.router.forget_credits()
+
+
+def static_version() -> bytes:
+    """A short fingerprint of the front-end files; changes whenever one of them changes."""
+    import hashlib
+    digest = hashlib.sha256()
+    for path in sorted(STATIC_DIR.glob("*")):
+        if path.suffix in (".js", ".css"):
+            digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:12].encode()
 
 
 def upstream_error_message(exc: urllib.error.HTTPError) -> str:

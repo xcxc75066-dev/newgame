@@ -2085,6 +2085,22 @@
           Object.keys(lang.by_language || {}).length
             ? pills(Object.entries(lang.by_language).sort((a, b) => b[1] - a[1]), ([k, n]) => `${LANG_NAMES[k] || k}: ${n}`) : null));
       }
+      const why = o.survey;
+      if (why && why.shown) {
+        parts.push(card('alert', 'علاش ما شراوش؟ (السؤال ملي كيخرجو)',
+          table(['', 'عدد الزوار'], [
+            ['شافو السؤال', why.shown],
+            ['✅ ختارو جواب', `${why.answered} (${why.answered_pct})`],
+            ['✕ سدو بلا جواب', why.closed],
+            ['😶 ما ضغطو على والو', why.ignored]
+          ]),
+          why.answers.length ? table(['الجواب', 'عدد'], why.answers.map((x) => [x.label, x.count])) : null,
+          why.prices.length ? h('div', {}, h('p', { class: 'hint', text: '💰 اللي قالو الثمن غالي، شحال غادي يخلصو:' }),
+            pills(why.prices, (x) => `${x.label}: ${x.count}`)) : null,
+          why.products.length > 1 ? table(['المنتوج', 'شافو', 'جاوبو', 'أكثر سبب'], why.products.map((x) => [x.product, x.shown, x.answered, x.top])) : null,
+          why.texts.length ? h('div', { class: 'why-texts' }, h('p', { class: 'hint', text: '✍️ اللي كتبو بيديهم:' }),
+            ...why.texts.map((x) => h('p', { text: `«${x.text}» — ${x.product}` }))) : null));
+      }
       if (o.cities.length) parts.push(card('city', 'المدن (من الطلبات)', pills(o.cities, (x) => `${x.city}: ${x.orders}`)));
       if (o.variants.length) parts.push(card('ruler', 'الأحجام والخيارات المطلوبة', pills(o.variants, (x) => `${x.option}: ×${x.quantity}`)));
       if (o.statuses_30d.length) parts.push(card('box', 'حالة الطلبات (آخر 30 يوم)', pills(o.statuses_30d, (x) => `${x.label}: ${x.orders}`),

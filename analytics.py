@@ -42,9 +42,18 @@ except Exception:  # pragma: no cover - no tz database
 LOGGER = logging.getLogger("amani.analytics")
 
 EVENT_TYPES = frozenset({"visit", "product_view", "add_to_cart", "checkout_open", "search", "product_time", "video",
-                         "lang_shown", "lang_chosen"})  # the first-visit language window
+                         "lang_shown", "lang_chosen",  # the first-visit language window
+                         # 🤔 "what stopped you?" after 10 s on a product without adding it to the cart
+                         "survey_shown", "survey_answer", "survey_price", "survey_text", "survey_close"})
+SURVEY_ANSWERS = {
+    "price": "💰 الثمن غالي شوية", "photos": "📸 بغاو تصاور ولا فيديو أكثر", "quality": "🤔 ما متأكدينش من الجودة",
+    "trust": "🚚 ما عندهمش الثقة فالتوصيل ولا الموقع", "fit": "📏 ما عرفوش واش مناسب ليهم",
+    "browsing": "👀 غير كيتفرجو", "other": "✍️ حاجة أخرى",
+}
+SURVEY_PRICES = {"lt200": "أقل من 200 درهم", "200_300": "200 حتى 300 درهم", "300_400": "300 حتى 400 درهم"}
 LANGUAGES = frozenset({"ar", "fr", "en"})
-PRODUCT_EVENTS = frozenset({"product_view", "add_to_cart", "product_time", "video"})
+PRODUCT_EVENTS = frozenset({"product_view", "add_to_cart", "product_time", "video",
+                            "survey_shown", "survey_answer", "survey_price", "survey_text", "survey_close"})
 VIDEO_MARKS = frozenset({"play", "q25", "q50", "q75", "end", "sound"})
 MAX_PRODUCT_SECONDS = 600
 LONG_LOOK_SECONDS = 20
@@ -333,6 +342,18 @@ class Analytics:
             value = str(payload.get("value") or "")
             if value not in VIDEO_MARKS:
                 return False
+        elif kind == "survey_answer":
+            value = str(payload.get("value") or "")
+            if value not in SURVEY_ANSWERS:
+                return False
+        elif kind == "survey_price":
+            value = str(payload.get("value") or "")
+            if value not in SURVEY_PRICES:
+                return False
+        elif kind == "survey_text":
+            value = " ".join(str(payload.get("value") or "").split())[:160]
+            if len(value) < 2:
+                return False
         elif kind == "lang_chosen":
             value = str(payload.get("value") or "")
             if value not in LANGUAGES:
@@ -509,6 +530,49 @@ class Analytics:
             ])
         return "﻿".encode("utf-8") + out.getvalue().encode("utf-8")  # BOM: Excel reads Arabic
 
+    def _survey(self, connection: sqlite3.Connection, t0: float, t1: float) -> dict[str, Any]:
+        """🤔 "What stopped you?": who saw the question, answered, closed it (✕) or did nothing."""
+        rows = connection.execute(
+            "SELECT visitor, product, type, value FROM events WHERE type LIKE 'survey_%' AND ts >= ? AND ts < ? ORDER BY ts",
+            (t0, t1)).fetchall()
+        shown, answered, closed = set(), set(), set()
+        answers, prices = Counter(), Counter()
+        per_product: dict[str, dict[str, Any]] = {}
+        texts = []
+        for row in rows:
+            key = (row["visitor"], row["product"])
+            item = per_product.setdefault(row["product"], {"shown": 0, "answered": 0, "answers": Counter()})
+            kind = row["type"]
+            if kind == "survey_shown" and key not in shown:
+                shown.add(key); item["shown"] += 1
+            elif kind == "survey_answer":
+                if key not in answered:
+                    answered.add(key); item["answered"] += 1
+                answers[row["value"]] += 1
+                item["answers"][row["value"]] += 1
+            elif kind == "survey_price":
+                prices[row["value"]] += 1
+            elif kind == "survey_text":
+                texts.append((row["product"], row["value"]))
+            elif kind == "survey_close":
+                closed.add(key)
+        closed -= answered
+        titles = {str(p.get("pro-id123") or ""): str(p.get("title") or "") for p in self.products_reader()}
+        name = lambda slug: titles.get(slug) or slug
+        ignored = len(shown - answered - closed)
+        return {
+            "shown": len(shown), "answered": len(answered), "closed": len(closed), "ignored": ignored,
+            "answered_pct": _pct(len(answered), len(shown)),
+            "answers": [{"key": k, "label": SURVEY_ANSWERS.get(k, k), "count": n} for k, n in answers.most_common()],
+            "prices": [{"label": SURVEY_PRICES.get(k, k), "count": n} for k, n in prices.most_common()],
+            "texts": [{"product": name(slug), "text": text} for slug, text in texts[-20:][::-1]],
+            "products": sorted(
+                [{"product": name(slug), "shown": v["shown"], "answered": v["answered"],
+                  "top": SURVEY_ANSWERS.get(v["answers"].most_common(1)[0][0], "") if v["answers"] else "—"}
+                 for slug, v in per_product.items() if v["shown"]],
+                key=lambda r: -r["shown"])[:10],
+        }
+
     def overview(self, start: datetime, end: datetime) -> dict[str, Any]:
         """Everything the daily report and the CMS statistics tab show."""
         t0, t1 = start.timestamp(), end.timestamp()
@@ -561,6 +625,7 @@ class Analytics:
                 "left_pct": _pct(len(shown) - len(chosen), len(shown)),
                 "by_language": dict(Counter(chosen.values())),
             }
+            survey = self._survey(connection, t0, t1)
             searches = Counter()
             empty_searches = Counter()
             for row in connection.execute(
@@ -648,6 +713,7 @@ class Analytics:
             ],
             "devices": [{"device": d, "label": DEVICE_LABELS.get(d, d), "visitors": n} for d, n in devices.most_common()],
             "language": language,
+            "survey": survey,
             "cities": [{"city": c, "orders": n} for c, n in cities.most_common(10)],
             "variants": [{"option": v, "quantity": n} for v, n in variants.most_common(10)],
             "statuses_30d": [{"status": s, "label": STATUS_LABELS.get(s, s), "orders": n} for s, n in month_statuses.most_common()],

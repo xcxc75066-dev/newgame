@@ -46,6 +46,7 @@ ALLOWED_STATUSES = frozenset(
 # The shop's name and short description for link previews (Facebook, WhatsApp, Google)
 SHOP_NAME = "Amani Boutique Maroc"
 SHOP_DESCRIPTION = "متجر مغربي: توصيل مجاني لجميع المدن، والدفع عند الاستلام."
+LANDING_ROUTE_PATTERN = re.compile(r"^/l/[^/]+/?$", re.IGNORECASE)  # one page per product, for the ads
 PRODUCT_ROUTE_PATTERN = re.compile(r"^/p/[^/]+/?$", re.IGNORECASE)
 CATEGORY_ROUTE_PATTERN = re.compile(r"^/c/[^/]+/?$", re.IGNORECASE)
 TRACKING_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{8,64}$")
@@ -1070,7 +1071,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
         A product link (/p/<id>) shows the product's own name, description and photo."""
         site = SHOP_NAME
         title, description, image = site, SHOP_DESCRIPTION, ""
-        match = PRODUCT_ROUTE_PATTERN.fullmatch(path)
+        match = PRODUCT_ROUTE_PATTERN.fullmatch(path) or LANDING_ROUTE_PATTERN.fullmatch(path)
         product = None
         if match:
             slug = unquote(path.rstrip("/").rsplit("/", 1)[-1])
@@ -1102,6 +1103,47 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
         if image.startswith("https://"):
             tags.append(f'<meta property="og:image" content="{esc(image)}">')
         return "\n    ".join(tags)
+
+    def _serve_landing(self, path: str) -> bool:
+        """/p/<product> and /l/<product> opened from outside (an ad, a shared link): the product's
+        one-page view (landing.html) with the order form. Inside the shop, products still open in
+        its window without reloading. Returns False when the product is unknown on a /p/ link
+        (the shop page is sent instead, as before)."""
+        page_path = self.server.config.html_file.parent / "landing.html"
+        slug = unquote(path.rstrip("/").rsplit("/", 1)[-1])
+        catalog = getattr(self.server.store, "catalog", None)
+        product = catalog.find(slug) if catalog else None
+        if not product and PRODUCT_ROUTE_PATTERN.fullmatch(path):
+            return False
+        if not page_path.is_file():
+            self._send_error(HTTPStatus.NOT_FOUND, "Route not found.")
+            return True
+        data = None
+        if product:
+            video = product.get("video") if isinstance(product.get("video"), dict) else None
+            data = {
+                "proId": str(product.get("pro-id123") or slug), "id": str(product.get("id") or ""),
+                "title": str(product.get("title") or ""), "description": str(product.get("description") or ""),
+                "price": product.get("price"), "oldPrice": product.get("oldPrice"),
+                "image": str(product.get("image") or ""),
+                "gallery": [u for u in product.get("gallery") or [] if isinstance(u, str)],
+                "video": {"src": str(video.get("src") or ""), "poster": str(video.get("poster") or "")} if video and video.get("src") else None,
+                "colors": product.get("colors") or [],
+            }
+        product_json = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+        page = page_path.read_text(encoding="utf-8").replace("__PRODUCT_JSON__", product_json)
+        start, end = page.find("<title>"), page.find("</title>")
+        if start >= 0 and end > start:
+            page = page[:start] + self._link_preview(path) + page[end + len("</title>"):]
+        body = page.encode("utf-8")
+        self.send_response(HTTPStatus.OK if product else HTTPStatus.NOT_FOUND)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self._write_body(body)
+        return True
 
     def _serve_html(self, path: str = "/") -> None:
         html_path = self.server.config.html_file.resolve()
@@ -1545,6 +1587,8 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             if favicon is not None:
                 self._send_file(favicon, STATIC_CONTENT_TYPES[".svg"], "public, max-age=86400")
                 return
+        if (LANDING_ROUTE_PATTERN.fullmatch(path) or PRODUCT_ROUTE_PATTERN.fullmatch(path)) and self._serve_landing(path):
+            return
         if (
             path in {"/", "/index.html"}
             or PRODUCT_ROUTE_PATTERN.fullmatch(path)

@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<!-- One page per product for the ads (/l/<product>): no language window, the photos one under
+     the other, the order form on the same page. The server fills the title, the link preview
+     and the product below; orders go to /api/orders like the shop's. -->
+<title>Amani Boutique Maroc</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+  @font-face { font-family: Alexandria; font-weight: 400; font-display: swap; src: url(/assets/fonts/alexandria-arabic-400-normal.woff2) format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
+  @font-face { font-family: Alexandria; font-weight: 700; font-display: swap; src: url(/assets/fonts/alexandria-arabic-700-normal.woff2) format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
+  @font-face { font-family: Alexandria; font-weight: 400; font-display: swap; src: url(/assets/fonts/alexandria-latin-400-normal.woff2) format('woff2'); unicode-range: U+0000-00FF; }
+  @font-face { font-family: Alexandria; font-weight: 700; font-display: swap; src: url(/assets/fonts/alexandria-latin-700-normal.woff2) format('woff2'); unicode-range: U+0000-00FF; }
+  :root { --green: #0A3A2A; --gold: #C5A059; --bg: #F8F6F2; --text: #1f1f1f; --muted: #6b6b6b; --line: #e7e2d6; --red: #c62828; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: Alexandria, system-ui, sans-serif; padding-bottom: 96px; }
+  img, video { display: block; max-width: 100%; }
+  .top { display: flex; justify-content: center; padding: 8px; background: #fff; border-bottom: 1px solid var(--line); }
+  .brand-logo { height: 44px; width: auto; }
+  .brand-logo .logo-word { fill: var(--green); }
+  .brand-logo .logo-sub { fill: var(--gold); }
+  .wrap { max-width: 540px; margin: 0 auto; padding: 0 16px; }
+  .media { margin: 14px 0; border-radius: 18px; overflow: hidden; background: #fff; border: 1px solid var(--line); position: relative; }
+  .media img { width: 100%; height: auto; }
+  .media video { width: 100%; max-height: 78vh; background: #111; }
+  .sound { position: absolute; bottom: 12px; left: 12px; border: 0; border-radius: 999px; padding: 8px 12px; background: rgba(0,0,0,.6); color: #fff; font: 700 .85rem Alexandria, sans-serif; }
+  h1 { font-size: 1.35rem; line-height: 1.55; margin: 8px 0 6px; text-align: center; }
+  .price { display: flex; justify-content: center; align-items: baseline; gap: 12px; direction: ltr; }
+  .price b { color: var(--green); font-size: 2.1rem; }
+  .price s { color: #9a9a9a; font-size: 1.05rem; }
+  .promise { text-align: center; margin: 8px 0 4px; color: var(--green); font-weight: 700; font-size: .95rem; }
+  .trust { display: flex; justify-content: center; gap: 6px 14px; flex-wrap: wrap; color: var(--muted); font-size: .8rem; margin: 6px 0; }
+  .cta { display: flex; justify-content: center; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 14px; background: var(--green); color: #fff; font: 700 1.05rem Alexandria, sans-serif; padding: 16px; margin: 14px 0 4px; cursor: pointer; text-decoration: none; }
+  .cta:disabled { background: #9a9a9a; }
+  .line { font-size: 1.05rem; font-weight: 700; text-align: center; margin: 24px 6px 0; line-height: 1.7; }
+  .more { margin: 22px 0 0; padding: 0; list-style: none; }
+  .more li { margin: 8px 0; padding-inline-start: 22px; position: relative; line-height: 1.7; }
+  .more li::before { content: "✔"; position: absolute; inset-inline-start: 0; color: var(--green); }
+  .form { background: #fff; border: 2px solid var(--green); border-radius: 20px; padding: 18px 16px; margin: 26px 0 10px; scroll-margin-top: 12px; }
+  .form h2 { margin: 0 0 4px; text-align: center; font-size: 1.2rem; color: var(--green); }
+  .form .sub { margin: 0 0 14px; text-align: center; color: var(--muted); font-size: .85rem; }
+  .form input { width: 100%; border: 1.5px solid var(--line); border-radius: 12px; padding: 14px; font: 400 16px Alexandria, sans-serif; margin-bottom: 10px; background: #fff; color: var(--text); }
+  .form input:focus { outline: none; border-color: var(--green); }
+  .form input.bad { border-color: var(--red); }
+  .group { margin: 4px 0 12px; }
+  .group p { margin: 0 0 8px; font-weight: 700; font-size: .92rem; }
+  .group p span { color: var(--green); }
+  .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+  .choice { min-width: 52px; min-height: 42px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; color: var(--text); font: 700 .9rem Alexandria, sans-serif; cursor: pointer; }
+  .choice.on { background: var(--green); border-color: var(--green); color: #fff; }
+  .choice.swatch { min-width: 0; padding: 4px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; gap: 4px; background: transparent; border: 0; }
+  .choice.swatch i { width: 40px; height: 40px; border-radius: 11px; border: 1px solid rgba(0,0,0,.15); display: block; }
+  .choice.swatch small { font-size: .75rem; color: var(--text); }
+  .choice.swatch.on i { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--green); }
+  .choice:disabled { opacity: .35; text-decoration: line-through; }
+  .qty { display: flex; justify-content: space-between; align-items: center; margin: 6px 0 8px; font-weight: 700; }
+  .qty div { display: flex; align-items: center; gap: 14px; direction: ltr; }
+  .qty button { width: 40px; height: 40px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; font-size: 1.2rem; cursor: pointer; }
+  .total { display: flex; justify-content: space-between; font-weight: 700; padding: 12px 0 2px; border-top: 1px dashed var(--line); }
+  .total b { direction: ltr; color: var(--green); }
+  .stock { color: var(--red); font-weight: 700; text-align: center; margin: 8px 0 0; font-size: .9rem; }
+  .error { color: var(--red); text-align: center; font-size: .88rem; min-height: 1.2em; margin: 8px 0 0; }
+  .note { text-align: center; color: var(--muted); font-size: .82rem; margin: 6px 0 0; }
+  .done { text-align: center; padding: 10px 0; }
+  .done b { display: block; font-size: 1.3rem; color: var(--green); margin-bottom: 8px; }
+  .done p { margin: 6px 0; line-height: 1.8; }
+  .faq { margin: 24px 0; }
+  .faq h3 { font-size: 1rem; margin: 0 0 8px; }
+  .faq details { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; font-size: .9rem; }
+  .faq summary { font-weight: 700; cursor: pointer; }
+  .faq p { margin: 8px 0 0; color: var(--muted); line-height: 1.7; }
+  .faq a { color: var(--green); font-weight: 700; }
+  footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 10px 16px 20px; }
+  footer a { color: var(--green); }
+  .sticky { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: rgba(248,246,242,.96); border-top: 1px solid var(--line); transition: transform .25s ease; }
+  .sticky.away { transform: translateY(120%); }
+  .sticky .cta { margin: 0 auto; max-width: 508px; }
+  .missing { text-align: center; padding: 60px 20px; }
+</style>
+</head>
+<body>
+  <header class="top"><a href="/" aria-label="Amani Boutique Maroc"><svg class="brand-logo" viewBox="0 0 148 56" role="img" aria-label="Amani Boutique Maroc" style="direction:ltr"><text x="2" y="28" class="logo-word" font-size="27" font-weight="700" textLength="116" lengthAdjust="spacingAndGlyphs">AMANI</text><rect x="124" y="7" width="20" height="20" rx="4" fill="#C1272D"/><path d="M134.00 11.00 L138.00 23.30 L127.53 15.70 L140.47 15.70 L130.00 23.30 Z" fill="none" stroke="#006233" stroke-width="1.6" stroke-linejoin="miter"/><rect x="2" y="35" width="71" height="3" fill="#C1272D"/><rect x="73" y="35" width="71" height="3" fill="#006233"/><text x="2" y="52" class="logo-sub" font-size="9.2" font-weight="600" textLength="141" lengthAdjust="spacing">BOUTIQUE MAROC</text></svg></a></header>
+  <main class="wrap" id="page"></main>
+  <footer>Amani Boutique Maroc · <a href="/">زيارة المتجر</a></footer>
+  <div class="sticky" id="sticky" hidden><a class="cta" href="#order" id="stickyBtn">🛒 اطلب الآن</a></div>
+  <script type="application/json" id="productData">__PRODUCT_JSON__</script>
+  <script>
+  (function () {
+    'use strict';
+    const product = JSON.parse(document.getElementById('productData').textContent || 'null');
+    const page = document.getElementById('page');
+    const WHATSAPP = 'https://wa.me/212754708678';
+    const el = (tag, attrs = {}, ...kids) => {
+      const node = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === null || v === undefined || v === false) continue;
+        if (k === 'text') node.textContent = v;
+        else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+        else node.setAttribute(k, v === true ? '' : v);
+      }
+      node.append(...kids.filter(Boolean));
+      return node;
+    };
+    const money = (n) => `${Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} DH`;
+
+    // ---------------- statistics (the same anonymous ones as the shop: /api/t)
+    const store = (key, value) => {
+      try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value); } catch (_) { /* private mode */ }
+      return value;
+    };
+    const randomId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}-${Math.random().toString(36).slice(2, 12)}`);
+    function ids() {
+      let visitor = store('amani-visitor');
+      if (!visitor) visitor = store('amani-visitor', randomId());
+      const now = Date.now();
+      let session = null;
+      try { session = JSON.parse(sessionStorage.getItem('amani-session') || 'null'); } catch (_) { session = null; }
+      const isNew = !session || now - Number(session.last || 0) > 30 * 60000;
+      if (isNew) session = { id: randomId(), last: now };
+      session.last = now;
+      try { sessionStorage.setItem('amani-session', JSON.stringify(session)); } catch (_) { /* ignore */ }
+      return { v: visitor, s: session.id, isNew };
+    }
+    function source() {
+      const params = new URLSearchParams(location.search);
+      const utm = String(params.get('utm_source') || '').toLowerCase();
+      const campaign = String(params.get('utm_campaign') || '').slice(0, 60);
+      const known = ['facebook', 'instagram', 'whatsapp', 'google', 'tiktok', 'youtube', 'snapchat'];
+      const pick = (t) => known.find((n) => t.includes(n)) || '';
+      if (utm) return { src: pick(utm) || (utm === 'fb' ? 'facebook' : utm === 'ig' ? 'instagram' : 'other'), campaign };
+      if (params.has('fbclid')) return { src: 'facebook', campaign };
+      let ref = '';
+      try { ref = document.referrer ? new URL(document.referrer).hostname.toLowerCase() : ''; } catch (_) { ref = ''; }
+      if (!ref || ref === location.hostname) return { src: 'direct', campaign };
+      return { src: pick(ref) || (/(^|\.)(fb|facebook)\.com$/.test(ref) ? 'facebook' : 'other'), campaign };
+    }
+    const device = () => { const ua = navigator.userAgent || ''; return /ipad|tablet|(android(?!.*mobile))/i.test(ua) ? 'tablet' : (/mobi|iphone|android/i.test(ua) ? 'mobile' : 'desktop'); };
+    const ownerKey = () => { const k = store('amani-me') || ''; return /^[A-Za-z0-9]{20}$/.test(k) ? k : ''; };
+    function track(type, extra = {}) {
+      try {
+        const id = ids();
+        const send = (payload) => {
+          if (ownerKey()) payload.me = ownerKey();
+          const body = JSON.stringify(payload);
+          if (navigator.sendBeacon && navigator.sendBeacon('/api/t', new Blob([body], { type: 'application/json' }))) return;
+          fetch('/api/t', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+        };
+        if (id.isNew && type !== 'visit') send({ type: 'visit', v: id.v, s: id.s, device: device(), ...source() });
+        send({ type, v: id.v, s: id.s, device: device(), ...(type === 'visit' ? source() : {}), ...extra });
+      } catch (_) { /* statistics never break the page */ }
+    }
+
+    if (!product) {
+      page.append(el('div', { class: 'missing' }, el('h1', { text: 'هذا المنتج غير متوفر حالياً' }), el('a', { class: 'cta', href: '/' }, 'تصفح المتجر')));
+      return;
+    }
+    const pid = product.proId;
+
+    // ---------------- media + short lines from the description, one under the other
+    const lines = String(product.description || '').split(/\n+/).map((t) => t.trim()).filter(Boolean);
+    const sentences = lines.length > 1 ? lines
+      : String(product.description || '').split(/(?<=[.!؟?])\s+/).map((t) => t.trim()).filter(Boolean);
+    const photos = [product.image, ...(product.gallery || [])].filter((u, i, a) => u && a.indexOf(u) === i);
+    let seen = 1;
+    const watcher = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+      entries.forEach((e) => { if (e.isIntersecting) seen = Math.max(seen, Number(e.target.dataset.n || 1)); });
+    }, { threshold: 0.5 }) : null;
+    const photoBox = (url, n) => {
+      const box = el('div', { class: 'media', 'data-n': String(n) }, el('img', { src: url, alt: product.title, loading: n > 1 ? 'lazy' : 'eager' }));
+      if (watcher) watcher.observe(box);
+      return box;
+    };
+
+    const top = [];
+    if (product.video && product.video.src) {
+      const video = el('video', { src: product.video.src, poster: product.video.poster || null, muted: true, autoplay: true, loop: true, playsinline: true, preload: 'metadata' });
+      video.muted = true;
+      const sound = el('button', { class: 'sound', type: 'button', text: '🔇 شغّل الصوت' });
+      const toggle = () => { video.muted = !video.muted; sound.textContent = video.muted ? '🔇 شغّل الصوت' : '🔊 أوقف الصوت'; video.play().catch(() => {}); };
+      sound.addEventListener('click', toggle);
+      video.addEventListener('click', toggle);
+      video.addEventListener('playing', () => track('video', { product: pid, value: 'play' }), { once: true });
+      top.push(el('div', { class: 'media' }, video, sound));
+    } else if (photos[0]) {
+      top.push(photoBox(photos.shift(), 1));
+    }
+    const oldPrice = Number(product.oldPrice) > Number(product.price) ? Number(product.oldPrice) : 0;
+    top.push(
+      el('h1', { text: product.title }),
+      el('div', { class: 'price' }, el('b', { text: money(product.price), id: 'heroPrice' }), oldPrice ? el('s', { text: money(oldPrice) }) : null),
+      el('p', { class: 'promise', text: '🚚 التوصيل مجاني · 💵 الدفع عند الاستلام' }),
+      el('div', { class: 'trust' }, el('span', { text: '🛡️ ضمان 15 يوماً' }), el('span', { text: '↩️ إرجاع خلال 7 أيام' }), el('span', { text: '⏱️ 24–48 ساعة' })),
+      el('a', { class: 'cta', href: '#order', id: 'topBtn' }, 'اطلب الآن، وادفع عند الاستلام')
+    );
+    page.append(...top);
+    let n = 1;
+    const rest = sentences.slice();
+    photos.forEach((url) => {
+      if (rest.length) page.append(el('p', { class: 'line', text: rest.shift() }));
+      page.append(photoBox(url, ++n));
+    });
+    if (rest.length) page.append(el('ul', { class: 'more' }, ...rest.map((t) => el('li', { text: t }))));
+
+    // ---------------- the order form, right here (no cart)
+    const groups = Array.isArray(product.colors) ? product.colors.filter((g) => g && Array.isArray(g.options) && g.options.length) : [];
+    const chosen = groups.map((g) => Math.max(0, g.options.findIndex((o) => !o.soldOut)));
+    let qty = 1;
+    let stock = null;
+    const GROUP_NAMES = { size: 'المقاس', sizes: 'المقاس', taille: 'المقاس', pointure: 'المقاس', color: 'اللون', colour: 'اللون', colors: 'اللون', couleur: 'اللون', option: 'الخيار', style: 'النوع', model: 'الموديل' };
+    const groupName = (name) => GROUP_NAMES[String(name || '').trim().toLowerCase()] || name;
+    const unit = () => Number(product.price) + groups.reduce((sum, g, i) => sum + Number(g.options[chosen[i]].priceAdd || 0), 0);
+
+    const name = el('input', { placeholder: 'الاسم الكامل', autocomplete: 'name', maxlength: '120' });
+    const phone = el('input', { placeholder: 'رقم الهاتف', autocomplete: 'tel', inputmode: 'tel', dir: 'ltr', maxlength: '20', style: 'text-align:right' });
+    const address = el('input', { placeholder: 'المدينة والعنوان', autocomplete: 'street-address', maxlength: '300' });
+    const qtyValue = el('b', { text: '1' });
+    const totalValue = el('b');
+    const stockLine = el('p', { class: 'stock', hidden: true });
+    const error = el('p', { class: 'error' });
+    const submit = el('button', { class: 'cta', type: 'submit', text: '✅ تأكيد الطلب' });
+    const stickyBtn = document.getElementById('stickyBtn');
+
+    function refresh() {
+      if (Number.isInteger(stock) && stock > 0 && qty > stock) qty = stock;
+      qtyValue.textContent = String(qty);
+      totalValue.textContent = money(unit() * qty);
+      document.getElementById('heroPrice').textContent = money(unit());
+      stickyBtn.replaceChildren('🛒 اطلب الآن · ', el('span', { dir: 'ltr', text: money(unit() * qty) }));
+      const soldOut = stock === 0;
+      submit.disabled = soldOut;
+      stockLine.hidden = !(Number.isInteger(stock) && stock <= 10);
+      if (!stockLine.hidden) stockLine.textContent = soldOut ? 'نفد المخزون حالياً' : (stock === 1 ? '⚠️ تبقّت قطعة واحدة فقط' : `⚠️ تبقّى ${stock} قطع فقط`);
+    }
+
+    const groupBoxes = groups.map((g, gi) => {
+      const label = el('span');
+      const row = el('div', { class: 'choices' });
+      const draw = () => {
+        label.textContent = g.options[chosen[gi]].name;
+        row.replaceChildren(...g.options.map((o, oi) => {
+          const swatch = /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(String(o.hex || '')) && !o.img;
+          const button = el('button', {
+            type: 'button', class: `choice${swatch ? ' swatch' : ''}${oi === chosen[gi] ? ' on' : ''}`, disabled: !!o.soldOut,
+            'aria-pressed': String(oi === chosen[gi]), title: o.name,
+            onclick: () => { chosen[gi] = oi; draw(); refresh(); }
+          });
+          if (swatch) button.append(el('i', { style: `background:${o.hex}` }), el('small', { text: o.name }));
+          else button.textContent = o.name + (Number(o.priceAdd) ? ` (+${o.priceAdd})` : '');
+          return button;
+        }));
+      };
+      draw();
+      return el('div', { class: 'group' }, el('p', {}, `${groupName(g.name)}: `, label), row);
+    });
+
+    const form = el('form', { class: 'form', id: 'order', novalidate: true },
+      el('h2', { text: 'اطلب الآن' }),
+      el('p', { class: 'sub', text: 'املأ معلوماتك، وسنتصل بك لتأكيد الطلب' }),
+      ...groupBoxes,
+      name, phone, address,
+      el('div', { class: 'qty' }, el('span', { text: 'الكمية' }), el('div', {},
+        el('button', { type: 'button', 'aria-label': 'أنقص', text: '−', onclick: () => { qty = Math.max(1, qty - 1); refresh(); } }),
+        qtyValue,
+        el('button', { type: 'button', 'aria-label': 'أضف', text: '+', onclick: () => { qty = Math.min(99, qty + 1); refresh(); } }))),
+      el('div', { class: 'total' }, el('span', { text: 'المجموع (التوصيل مجاني)' }), totalValue),
+      stockLine, submit, error,
+      el('p', { class: 'note', text: '🚚 يصلك طلبك خلال 24 إلى 48 ساعة · لا تدفع حتى تستلم' }));
+    page.append(form);
+
+    page.append(el('section', { class: 'faq' },
+      el('h3', { text: 'أسئلة متكررة' }),
+      el('details', { open: true }, el('summary', { text: 'متى أدفع؟' }), el('p', { text: 'عند استلام طلبك فقط، نقداً. لا حاجة لبطاقة بنكية.' })),
+      el('details', {}, el('summary', { text: 'كم يستغرق التوصيل؟' }), el('p', { text: 'من 24 إلى 48 ساعة لأغلب المدن، والتوصيل مجاني لجميع مدن المغرب.' })),
+      el('details', {}, el('summary', { text: 'هل يمكنني الإرجاع؟' }), el('p', { text: 'نعم، خلال 7 أيام إذا لم يعجبك المنتج، ونستبدل المنتج المعيب مجاناً.' })),
+      el('details', {}, el('summary', { text: 'لديك سؤال آخر؟' }), el('p', {}, 'راسلنا على ', el('a', { href: WHATSAPP, target: '_blank', rel: 'noopener', text: 'واتساب' }), '، نجيبك بسرعة.'))));
+
+    // ---------------- sending the order
+    let started = false;
+    form.addEventListener('focusin', () => { if (!started) { started = true; track('checkout_open'); } });
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      error.textContent = '';
+      [name, phone, address].forEach((i) => i.classList.remove('bad'));
+      const digits = phone.value.replace(/\D/g, '');
+      const problems = [];
+      if (name.value.trim().length < 2) { problems.push('اكتب اسمك الكامل'); name.classList.add('bad'); }
+      if (digits.length < 9 || digits.length > 14) { problems.push('رقم الهاتف غير صحيح'); phone.classList.add('bad'); }
+      if (address.value.trim().length < 3) { problems.push('اكتب المدينة والعنوان'); address.classList.add('bad'); }
+      if (problems.length) { error.textContent = problems.join(' · '); return; }
+      submit.disabled = true;
+      submit.textContent = 'جارٍ الإرسال…';
+      track('add_to_cart', { product: pid });
+      const id = ids();
+      const variants = groups.map((g, i) => ({ group: g.name, option: g.options[chosen[i]].name }));
+      const payload = {
+        channel: 'website', currency: 'MAD',
+        customer: { name: name.value.trim(), phone: phone.value.trim(), address: address.value.trim() },
+        items: [{ product_id: pid, title: product.title, image: product.image || '', variants, quantity: qty, unit_price: unit() }],
+        total: Number((unit() * qty).toFixed(2)),
+        tracking: { v: id.v, s: id.s },
+        ...(ownerKey() ? { me: ownerKey() } : {})
+      };
+      try {
+        const response = await fetch('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '');
+        form.replaceChildren(el('div', { class: 'done' },
+          el('b', { text: '✅ تم استلام طلبك، شكراً لك!' }),
+          el('p', { text: `رقم الطلب: ${data.order_number || ''}` }),
+          el('p', { text: 'سنتصل بك قريباً لتأكيد الطلب. التوصيل مجاني، وتدفع عند الاستلام.' }),
+          el('a', { class: 'cta', href: '/', text: 'تصفح منتجات أخرى' })));
+        document.getElementById('sticky').hidden = true;
+        form.scrollIntoView({ block: 'center' });
+      } catch (err) {
+        const text = String(err.message || '');
+        error.textContent = /stock|out of|رفض|sold/i.test(text) ? 'نفد المخزون أو تغيّر السعر. حدّث الصفحة وحاول مرة أخرى.'
+          : 'تعذّر إرسال الطلب. تحقق من الإنترنت وحاول مرة أخرى، أو راسلنا على واتساب.';
+        submit.disabled = stock === 0;
+        submit.textContent = '✅ تأكيد الطلب';
+      }
+    });
+
+    // ---------------- the button that stays at the bottom, hidden while the form is on screen
+    const sticky = document.getElementById('sticky');
+    sticky.hidden = false;
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver((entries) => entries.forEach((e) => sticky.classList.toggle('away', e.isIntersecting)), { threshold: 0.15 }).observe(form);
+    }
+
+    // ---------------- stock (only for the products the owner follows)
+    fetch('/api/stock', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})).then((data) => {
+      const left = (data && data.stock) || {};
+      for (const key of [pid, product.id]) { if (Number.isInteger(left[String(key || '')])) { stock = left[String(key)]; break; } }
+      refresh();
+    }).catch(() => {});
+    refresh();
+
+    // ---------------- statistics: the visit, the product, the time on it
+    track('product_view', { product: pid }); // also records the visit when the session is new
+    let ms = 0, since = document.visibilityState === 'visible' ? Date.now() : 0, sent = 0;
+    const flush = () => {
+      if (since) { ms += Date.now() - since; since = document.visibilityState === 'visible' ? Date.now() : 0; }
+      const seconds = Math.round(ms / 1000) - sent;
+      if (seconds >= 2) { track('product_time', { product: pid, num: Math.min(seconds, 600), value: String(Math.min(seen, 20)) }); sent += seconds; }
+    };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); else since = Date.now(); });
+    window.addEventListener('pagehide', flush);
+
+    // ---------------- back from an ad: show the shop instead of leaving
+    if (!(history.state && history.state.amaniLanding)) {
+      try {
+        const here = location.pathname + location.search;
+        history.replaceState({ amaniShop: true }, '', '/' + location.search);
+        history.pushState({ amaniLanding: true }, '', here);
+      } catch (_) { /* old browser */ }
+    }
+    window.addEventListener('popstate', (event) => { if (event.state && event.state.amaniShop) { flush(); location.replace('/' + location.search); } });
+  })();
+  </script>
+</body>
+</html>

@@ -4,7 +4,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="google" content="notranslate">
     <!-- Languages: Arabic by default, French, English (no Google Translate) -->
-    <script src="/assets/i18n.js?v=12"></script>
+    <script src="/assets/i18n.js?v=13"></script>
     <title>Amani Boutique Maroc</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <meta name="theme-color" content="#0A3A2A">
@@ -128,6 +128,54 @@
         html[dir="rtl"] .cart-form input { text-align: right; }
         html[dir="rtl"] .qm-close-btn { right: auto; left: 15px; }
         html[dir="rtl"] .qm-variant-selected { align-items: flex-start; }
+        /* 🤔 "What stopped you?" sheet: slides up from the bottom, about 30% of the screen */
+        .why-sheet {
+            position: fixed;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 2600;
+            max-height: 34vh;
+            overflow-y: auto;
+            padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+            background: var(--card-bg, #ffffff);
+            color: var(--text-dark);
+            border-radius: 20px 20px 0 0;
+            box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.18);
+            transform: translateY(110%);
+            transition: transform 0.3s ease;
+        }
+        .why-sheet.open { transform: translateY(0); }
+        .why-close {
+            position: absolute;
+            top: 8px;
+            inset-inline-end: 10px;
+            width: 30px;
+            height: 30px;
+            border: 0;
+            border-radius: 50%;
+            background: rgba(127, 127, 127, 0.14);
+            color: var(--text-dark);
+            font-size: 1rem;
+            cursor: pointer;
+        }
+        .why-title { margin: 2px 0 10px; padding-inline-end: 40px; font-weight: 800; font-size: 0.95rem; }
+        .why-body { display: flex; flex-wrap: wrap; gap: 6px; }
+        .why-chip {
+            border: 1.5px solid var(--border-color);
+            background: transparent;
+            color: var(--text-dark);
+            border-radius: 999px;
+            padding: 7px 11px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .why-chip:active { background: var(--primary-green); color: #ffffff; border-color: var(--primary-green); }
+        .why-other { display: flex; gap: 8px; width: 100%; }
+        .why-input { flex: 1; min-width: 0; border: 1.5px solid var(--border-color); border-radius: 12px; padding: 10px 12px; font-size: 16px; background: transparent; color: var(--text-dark); }
+        .why-send { background: var(--primary-green); color: #ffffff; border-color: var(--primary-green); }
+        body.dark-mode .why-sheet { background: #1e293b; }
         .qm-reassure { display: flex; align-items: center; justify-content: center; text-align: center; gap: 8px; margin: 14px 0 0; color: var(--text-muted); font-size: 0.9rem; font-weight: 600; }
         .qm-reassure svg { width: 20px; height: 20px; flex: none; color: var(--primary-green); }
         body.dark-mode .qm-reassure svg { color: var(--gold-accent); }
@@ -4809,6 +4857,8 @@
             document.querySelector('.qm-description').textContent = desc.trim(); // text only, never HTML
             qmMediaProduct = { prod, img };
             startProductWatch(currentQmProduct.id);
+            whyOpenedAt = Date.now();
+            whyAdded = false;
             showQmMedia();
             document.getElementById('qmQtyVal').innerText = currentQty;
             renderQmVariants();
@@ -5028,7 +5078,115 @@
             }
         }, { passive: true });
 
+        // ---- "What stopped you?" : a light sheet from the bottom (30% of the screen), the product
+        // stays visible above it. Once a week per visitor, never on the owner's device.
+        var whyOpenedAt = 0, whyAdded = false, whyDone = null;
+        const WHY_KEY = 'amani-why-at';
+        const WHY_SECONDS = 10;
+        const WHY_ANSWERS = [
+            ['price', '💰', 'The price is a bit high'],
+            ['photos', '📸', 'I want more photos or a video'],
+            ['quality', '🤔', 'I am not sure about the quality'],
+            ['trust', '🚚', 'I do not trust the delivery or the site'],
+            ['fit', '📏', 'I do not know if it suits me'],
+            ['browsing', '👀', 'Just looking, not now'],
+            ['other', '✍️', 'Something else']
+        ];
+        const WHY_PRICES = [['lt200', 'Less than 200 DH'], ['200_300', '200 to 300 DH'], ['300_400', '300 to 400 DH']];
+
+        function whyAskable() {
+            if (!currentQmProduct.id || whyAdded || !whyOpenedAt || ownerKey()) return false;
+            if (Date.now() - whyOpenedAt < WHY_SECONDS * 1000) return false;
+            if (!document.getElementById('quickSelectModal')?.classList.contains('active')) return false;
+            const last = Number(trackStorage(WHY_KEY) || 0);
+            return !(last && Date.now() - last < 7 * 86400000);
+        }
+        const whySheetOpen = () => !!document.getElementById('whySheet')?.classList.contains('open');
+
+        function hideWhySheet() {
+            const sheet = document.getElementById('whySheet');
+            if (sheet) sheet.classList.remove('open');
+            const done = whyDone; whyDone = null;
+            return done;
+        }
+
+        function finishWhy(message) {
+            const done = hideWhySheet();
+            if (message) showToast(message);
+            if (done) setTimeout(done, 250);
+        }
+
+        function whyButton(label, onTap, extra = '') {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = `why-chip${extra}`;
+            button.textContent = label;
+            button.addEventListener('click', onTap);
+            return button;
+        }
+
+        function showWhySheet(done) {
+            const product = currentQmProduct.id;
+            trackStorage(WHY_KEY, String(Date.now()));
+            trackEvent('survey_shown', { product });
+            whyDone = done;
+            let sheet = document.getElementById('whySheet');
+            if (!sheet) {
+                sheet = document.createElement('div');
+                sheet.id = 'whySheet';
+                sheet.className = 'why-sheet';
+                sheet.setAttribute('role', 'dialog');
+                document.body.appendChild(sheet);
+            }
+            const close = document.createElement('button');
+            close.type = 'button';
+            close.className = 'why-close';
+            close.setAttribute('aria-label', 'Close');
+            close.textContent = '✕';
+            close.addEventListener('click', () => { trackEvent('survey_close', { product }); finishWhy(''); });
+            const title = document.createElement('p');
+            title.className = 'why-title';
+            title.textContent = 'What stopped you from ordering this product?';
+            const body = document.createElement('div');
+            body.className = 'why-body';
+            const thanks = '🙏 Thank you, your answer helps us';
+            const step = (heading, children) => { title.textContent = heading; body.replaceChildren(...children); };
+            const answers = WHY_ANSWERS.map(([key, emoji, label]) => whyButton(`${emoji} ${label}`, () => {
+                trackEvent('survey_answer', { product, value: key });
+                if (key === 'price') {
+                    step('How much would you pay for it?', WHY_PRICES.map(([value, text]) => whyButton(text, () => {
+                        trackEvent('survey_price', { product, value });
+                        finishWhy(thanks);
+                    })));
+                } else if (key === 'other') {
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.maxLength = 160;
+                    input.className = 'why-input';
+                    input.placeholder = 'Write it in a few words';
+                    const send = whyButton('Send', () => {
+                        const text = input.value.trim();
+                        if (text.length >= 2) trackEvent('survey_text', { product, value: text });
+                        finishWhy(thanks);
+                    }, ' why-send');
+                    const row = document.createElement('div');
+                    row.className = 'why-other';
+                    row.append(input, send);
+                    step('Tell us in a few words', [row]);
+                    setTimeout(() => input.focus(), 50);
+                } else {
+                    finishWhy(thanks);
+                }
+            }));
+            body.replaceChildren(...answers);
+            sheet.replaceChildren(close, title, body);
+            requestAnimationFrame(() => sheet.classList.add('open'));
+        }
+
         function closeQuickSelectModal(options = {}) {
+            // 🤔 left without adding to the cart after 10 seconds or more: one short question first
+            if (whySheetOpen()) { hideWhySheet(); }
+            else if (!options.skipWhy && whyAskable()) { showWhySheet(() => closeQuickSelectModal({ ...options, skipWhy: true })); return; }
             endProductWatch();
             stopQmVideo();
             document.getElementById('quickSelectModal').classList.remove('active');
@@ -5125,6 +5283,7 @@
 
         function confirmQuickSelection() {
             if (currentQmProduct.stock === 0) return; // sold out
+            whyAdded = true; // added to the cart: no question
             const selected = currentQmProduct.variants
                 .map((group, groupIndex) => {
                     const option = group.options[selectedVariants[groupIndex]];

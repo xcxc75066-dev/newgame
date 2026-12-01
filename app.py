@@ -1104,15 +1104,20 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             tags.append(f'<meta property="og:image" content="{esc(image)}">')
         return "\n    ".join(tags)
 
-    def _serve_landing(self, path: str) -> None:
-        """/l/<product>: the ad page of one product (landing.html), filled with that product."""
+    def _serve_landing(self, path: str) -> bool:
+        """/p/<product> and /l/<product> opened from outside (an ad, a shared link): the product's
+        one-page view (landing.html) with the order form. Inside the shop, products still open in
+        its window without reloading. Returns False when the product is unknown on a /p/ link
+        (the shop page is sent instead, as before)."""
         page_path = self.server.config.html_file.parent / "landing.html"
         slug = unquote(path.rstrip("/").rsplit("/", 1)[-1])
         catalog = getattr(self.server.store, "catalog", None)
         product = catalog.find(slug) if catalog else None
+        if not product and PRODUCT_ROUTE_PATTERN.fullmatch(path):
+            return False
         if not page_path.is_file():
             self._send_error(HTTPStatus.NOT_FOUND, "Route not found.")
-            return
+            return True
         data = None
         if product:
             video = product.get("video") if isinstance(product.get("video"), dict) else None
@@ -1138,6 +1143,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self._write_body(body)
+        return True
 
     def _serve_html(self, path: str = "/") -> None:
         html_path = self.server.config.html_file.resolve()
@@ -1581,8 +1587,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             if favicon is not None:
                 self._send_file(favicon, STATIC_CONTENT_TYPES[".svg"], "public, max-age=86400")
                 return
-        if LANDING_ROUTE_PATTERN.fullmatch(path):
-            self._serve_landing(path)
+        if (LANDING_ROUTE_PATTERN.fullmatch(path) or PRODUCT_ROUTE_PATTERN.fullmatch(path)) and self._serve_landing(path):
             return
         if (
             path in {"/", "/index.html"}

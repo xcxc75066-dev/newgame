@@ -676,12 +676,52 @@
     return merged;
   }
 
-  async function send() {
+  const WANTS_IMAGE = /((ولد|ولّد|ارسم|رسم|صاوب|صايب|اصنع|أنشئ|انشئ|صمم|دير)[^.\n]{0,20}(صور|تصويرة|تصاور|لوحة|لوكو|logo))|generate (an? )?(image|picture|photo)|draw (me )?(an? )?|create (an? )?(image|picture|logo)|dessine|g[ée]n[èe]re (une )?image/i;
+  const IMAGE_PREFERRED = ["google/gemini-2.5-flash-image", "google/gemini-3.1-flash-image", "google/gemini-3-pro-image"];
+
+  function bestImageModel() {
+    const id = IMAGE_PREFERRED.find((x) => S.modelMap.has(x));
+    if (id) return S.modelMap.get(id);
+    return S.models.find((m) => m.image_out) || null;
+  }
+
+  function hideSuggest() { const b = $("suggestBar"); if (b) b.remove(); }
+
+  // Asking a text-only model for a picture: offer an image model instead.
+  function offerImageModel(text) {
+    const cm = currentModel();
+    if (!cm || cm.image_out || !WANTS_IMAGE.test(text)) return false;
+    const target = bestImageModel();
+    if (!target) return false;
+    hideSuggest();
+    const bar = document.createElement("div");
+    bar.id = "suggestBar";
+    bar.className = "suggest-bar";
+    bar.innerHTML = `<span>🎨 <b></b> لا يرسم الصور. تبدّل لـ <b></b>؟</span>` +
+      `<button type="button" class="primary" data-s="switch">بدّل وأرسل</button>` +
+      `<button type="button" data-s="keep">أرسل كما هو</button>`;
+    const bs = bar.querySelectorAll("b");
+    bs[0].textContent = cm.name;
+    bs[1].textContent = target.name;
+    bar.addEventListener("click", (e) => {
+      const act = e.target.closest("button")?.dataset.s;
+      if (!act) return;
+      hideSuggest();
+      if (act === "switch") selectModel(target.id);
+      send(true);
+    });
+    $("composer").before(bar);
+    return true;
+  }
+
+  async function send(skipCheck) {
     if (S.controller) return;
     const text = $("input").value.trim();
     const images = S.attachments.slice();
     if (!text && !images.length) return;
     if (!S.model) { openPicker(); return; }
+    if (skipCheck !== true && offerImageModel(text)) return;
+    hideSuggest();
     const userMsg = { id: uid(), role: "user", content: text, created: Date.now() };
     if (images.length) userMsg.images = images;
     S.chat.messages.push(userMsg);

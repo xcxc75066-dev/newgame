@@ -44,7 +44,19 @@ LOGGER = logging.getLogger("amani.analytics")
 EVENT_TYPES = frozenset({"visit", "product_view", "add_to_cart", "checkout_open", "search", "product_time", "video",
                          "lang_shown", "lang_chosen",  # the first-visit language window
                          # 🤔 "what stopped you?" after 10 s on a product without adding it to the cart
-                         "survey_shown", "survey_answer", "survey_price", "survey_text", "survey_close"})
+                         "survey_shown", "survey_answer", "survey_price", "survey_text", "survey_close", "step"})
+# 🧭 The steps of the ad page, in the order a buyer goes through them (label shown in the CMS)
+STEPS = {
+    "open": "فتح الصفحة", "video_play": "الفيديو خدم", "video_sound": "شعل الصوت", "video_end": "كمل الفيديو",
+    "scroll_25": "هبط 25٪", "photo_2": "شاف الصورة 2", "scroll_50": "هبط 50٪", "photos_all": "شاف كاع التصاور",
+    "scroll_75": "هبط 75٪", "scroll_100": "وصل للتحت", "top_button": "ضغط «اطلب الآن» الفوقاني",
+    "sticky_button": "ضغط الزر اللاصق", "form_seen": "شاف الفورم", "option": "ختار مقاس/لون", "quantity": "بدل الكمية",
+    "typed_name": "كتب الاسم", "typed_phone": "كتب الهاتف", "typed_address": "كتب العنوان", "submit": "ضغط «تأكيد الطلب»",
+    "form_error": "غلط فالفورم", "send_failed": "الإرسال فشل", "order": "✅ الطلب تسجل",
+    "faq": "حل الأسئلة", "whatsapp": "ضغط واتساب", "back": "ضغط رجوع", "left": "خرج من الصفحة",
+}
+# the main path, shown as a funnel
+STEP_PATH = ["open", "scroll_25", "photo_2", "scroll_50", "form_seen", "typed_name", "typed_phone", "typed_address", "submit", "order"]
 SURVEY_ANSWERS = {
     "price": "💰 الثمن غالي شوية", "photos": "📸 بغاو تصاور ولا فيديو أكثر", "quality": "🤔 ما متأكدينش من الجودة",
     "trust": "🚚 ما عندهمش الثقة فالتوصيل ولا الموقع", "fit": "📏 ما عرفوش واش مناسب ليهم",
@@ -53,7 +65,7 @@ SURVEY_ANSWERS = {
 SURVEY_PRICES = {"lt200": "أقل من 200 درهم", "200_300": "200 حتى 300 درهم", "300_400": "300 حتى 400 درهم"}
 LANGUAGES = frozenset({"ar", "fr", "en"})
 PRODUCT_EVENTS = frozenset({"product_view", "add_to_cart", "product_time", "video",
-                            "survey_shown", "survey_answer", "survey_price", "survey_text", "survey_close"})
+                            "survey_shown", "survey_answer", "survey_price", "survey_text", "survey_close", "step"})
 VIDEO_MARKS = frozenset({"play", "q25", "q50", "q75", "end", "sound"})
 MAX_PRODUCT_SECONDS = 600
 LONG_LOOK_SECONDS = 20
@@ -66,7 +78,7 @@ OWNER_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9]{20}$")
 CAMPAIGN_PATTERN = re.compile(r"^[\w .+-]{1,60}$", re.UNICODE)
 SIX_HOUR_SLOTS = (0, 6, 12, 18)
 DAILY_REPORT_HOUR = 21
-MAX_EVENTS_PER_MINUTE = 60
+MAX_EVENTS_PER_MINUTE = 120  # per IP; many phones share one IP on mobile networks
 PRODUCT_VIEW_DEDUP_SECONDS = 600
 
 SOURCE_LABELS = {
@@ -342,6 +354,14 @@ class Analytics:
             value = str(payload.get("value") or "")
             if value not in VIDEO_MARKS:
                 return False
+        elif kind == "step":
+            value = str(payload.get("value") or "")
+            if value not in STEPS:
+                return False
+            try:
+                num = max(0, min(3600, int(payload.get("num"))))
+            except (TypeError, ValueError):
+                num = None
         elif kind == "survey_answer":
             value = str(payload.get("value") or "")
             if value not in SURVEY_ANSWERS:
@@ -530,6 +550,53 @@ class Analytics:
             ])
         return "﻿".encode("utf-8") + out.getvalue().encode("utf-8")  # BOM: Excel reads Arabic
 
+    def _journey(self, connection: sqlite3.Connection, t0: float, t1: float) -> dict[str, Any]:
+        """🧭 The ad page, step by step: how many reached each step, after how long, where they
+        stopped, and the last visits one by one."""
+        rows = connection.execute(
+            "SELECT session, product, value, num, ts, device FROM events WHERE type = 'step' AND ts >= ? AND ts < ? ORDER BY ts",
+            (t0, t1)).fetchall()
+        if not rows:
+            return {"visits": 0}
+        sources = {r["session"]: r["source"] for r in connection.execute(
+            "SELECT session, source FROM events WHERE type = 'visit' AND ts >= ? AND ts < ?", (t0 - 86400, t1))}
+        visits: dict[tuple[str, str], dict[str, Any]] = {}
+        for r in rows:
+            v = visits.setdefault((r["session"], r["product"]), {"steps": {}, "start": r["ts"], "device": r["device"],
+                                                                 "product": r["product"], "session": r["session"]})
+            v["steps"].setdefault(r["value"], r["num"] if r["num"] is not None else 0)
+        opened = [v for v in visits.values() if "open" in v["steps"]] or list(visits.values())
+        total = len(opened)
+        counts = Counter(k for v in opened for k in v["steps"])
+
+        def median(values: list[int]) -> int | None:
+            values = sorted(values)
+            return values[len(values) // 2] if values else None
+
+        steps = [{"label": STEPS[k], "visits": counts[k], "pct": _pct(counts[k], total),
+                  "seconds": median([v["steps"][k] for v in opened if k in v["steps"]])}
+                 for k in STEPS if counts.get(k)]
+        path = [{"label": STEPS[k], "visits": counts.get(k, 0), "pct": _pct(counts.get(k, 0), total)} for k in STEP_PATH]
+        stops = Counter()  # the last step of the main path each visit reached, without ordering
+        for v in opened:
+            if "order" not in v["steps"]:
+                reached = [k for k in STEP_PATH if k in v["steps"]]
+                stops[reached[-1] if reached else "open"] += 1
+        titles = {str(p.get("pro-id123") or ""): str(p.get("title") or "") for p in self.products_reader()}
+        order = list(STEPS)
+        return {
+            "visits": total, "path": path, "steps": steps,
+            "stops": [{"label": STEPS[k], "visits": n, "pct": _pct(n, total)} for k, n in stops.most_common()],
+            "recent": [{
+                "when": datetime.fromtimestamp(v["start"], timezone.utc).isoformat(),
+                "product": titles.get(v["product"]) or v["product"],
+                "source": SOURCE_LABELS.get(sources.get(v["session"]) or "direct", ""),
+                "device": DEVICE_LABELS.get(v["device"] or "mobile", ""),
+                "ordered": "order" in v["steps"],
+                "path": [{"label": STEPS[k], "s": sec} for k, sec in sorted(v["steps"].items(), key=lambda kv: (kv[1], order.index(kv[0])))],
+            } for v in sorted(opened, key=lambda v: -v["start"])[:25]],
+        }
+
     def _survey(self, connection: sqlite3.Connection, t0: float, t1: float) -> dict[str, Any]:
         """🤔 "What stopped you?": who saw the question, answered, closed it (✕) or did nothing."""
         rows = connection.execute(
@@ -626,6 +693,7 @@ class Analytics:
                 "by_language": dict(Counter(chosen.values())),
             }
             survey = self._survey(connection, t0, t1)
+            journey = self._journey(connection, t0, t1)
             searches = Counter()
             empty_searches = Counter()
             for row in connection.execute(
@@ -714,6 +782,7 @@ class Analytics:
             "devices": [{"device": d, "label": DEVICE_LABELS.get(d, d), "visitors": n} for d, n in devices.most_common()],
             "language": language,
             "survey": survey,
+            "journey": journey,
             "cities": [{"city": c, "orders": n} for c, n in cities.most_common(10)],
             "variants": [{"option": v, "quantity": n} for v, n in variants.most_common(10)],
             "statuses_30d": [{"status": s, "label": STATUS_LABELS.get(s, s), "orders": n} for s, n in month_statuses.most_common()],

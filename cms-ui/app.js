@@ -2101,6 +2101,25 @@
           why.texts.length ? h('div', { class: 'why-texts' }, h('p', { class: 'hint', text: '✍️ اللي كتبو بيديهم:' }),
             ...why.texts.map((x) => h('p', { text: `«${x.text}» — ${x.product}` }))) : null));
       }
+      const jr = o.journey;
+      if (jr && jr.visits) {
+        const bar = (pctText) => h('span', { style: `width:${parseFloat(pctText) || 0}%` });
+        const secs = (n) => (n === null || n === undefined ? '—' : (n >= 60 ? `${Math.floor(n / 60)}د ${n % 60}ث` : `${n}ث`));
+        const clock = (iso) => { try { return new Date(iso).toLocaleString('fr-MA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (_) { return iso; } };
+        parts.push(card('funnel', `🧭 رحلة الزبون خطوة بخطوة (صفحة الإعلان) · ${jr.visits} زيارة`,
+          h('p', { class: 'hint', text: 'شحال من زيارة وصلات لكل خطوة فالطريق ديال الطلب:' }),
+          ...jr.path.map((x) => h('div', { class: 'funnel-row' }, h('span', { text: x.label }), h('div', { class: 'funnel-bar' }, bar(x.pct)), h('b', { text: `${x.visits} · ${x.pct}` }))),
+          jr.stops.length ? h('div', {}, h('p', { class: 'hint', text: '🛑 فين وقفو اللي ما طلبوش (آخر خطوة وصلو ليها):' }),
+            table(['آخر خطوة', 'زيارات', '٪'], jr.stops.map((x) => [x.label, x.visits, x.pct]))) : null,
+          h('p', { class: 'hint', text: '📋 كاع الخطوات (والوقت المتوسط من فتح الصفحة):' }),
+          table(['الخطوة', 'زيارات', '٪', 'من بعد'], jr.steps.map((x) => [x.label, x.visits, x.pct, secs(x.seconds)])),
+          h('p', { class: 'hint', text: '👣 آخر الزيارات، وحدة بوحدة:' }),
+          h('div', { class: 'journeys' }, ...jr.recent.map((v) => h('div', { class: `journey${v.ordered ? ' ordered' : ''}` },
+            h('div', { class: 'journey-head' },
+              h('b', { text: v.ordered ? '✅ طلب' : '❌ ما طلبش' }),
+              h('small', { text: `${clock(v.when)} · ${v.source} · ${v.device} · ${v.product}` })),
+            h('div', { class: 'journey-steps' }, ...v.path.map((st) => h('span', { text: `${st.label} ${secs(st.s)}` }))))))));
+      }
       if (o.cities.length) parts.push(card('city', 'المدن (من الطلبات)', pills(o.cities, (x) => `${x.city}: ${x.orders}`)));
       if (o.variants.length) parts.push(card('ruler', 'الأحجام والخيارات المطلوبة', pills(o.variants, (x) => `${x.option}: ×${x.quantity}`)));
       if (o.statuses_30d.length) parts.push(card('box', 'حالة الطلبات (آخر 30 يوم)', pills(o.statuses_30d, (x) => `${x.label}: ${x.orders}`),

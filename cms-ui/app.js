@@ -540,8 +540,10 @@
         const menu = h('div', { class: 'menu-pop', role: 'menu' },
           h('button', { type: 'button', role: 'menuitem', icon: 'edit', onclick: () => { closeMenus(); open(); } }, 'تعديل'),
           h('button', { type: 'button', role: 'menuitem', icon: 'copy', onclick: () => { closeMenus(); duplicateProduct(list, index); } }, 'نسخ المنتوج'),
+          h('button', { type: 'button', role: 'menuitem', icon: 'megaphone', disabled: !product['pro-id123'] || product.hidden,
+            onclick: () => { closeMenus(); copyProductLink(product, 'l'); } }, 'نسخ رابط الإعلان'),
           h('button', { type: 'button', role: 'menuitem', icon: 'external', disabled: !product['pro-id123'],
-            onclick: () => { closeMenus(); copyProductLink(product); } }, 'نسخ الرابط'),
+            onclick: () => { closeMenus(); copyProductLink(product); } }, 'نسخ رابط المتجر'),
           h('button', { type: 'button', role: 'menuitem', icon: 'up', disabled: index === 0, onclick: () => { closeMenus(); moveProduct(list, index, -1); } }, 'طلّعو لفوق'),
           h('button', { type: 'button', role: 'menuitem', icon: 'down', disabled: index === size - 1, onclick: () => { closeMenus(); moveProduct(list, index, 1); } }, 'نزّلو لتحت'),
           h('button', { type: 'button', role: 'menuitem', class: 'danger', icon: 'trash', onclick: () => { closeMenus(); deleteProduct(list, index); } }, 'حذف')
@@ -590,9 +592,9 @@
     await saveLists(lists, product.hidden ? 'تم إخفاء المنتج من المتجر' : 'المنتج ظاهر دابا فالمتجر');
   }
 
-  // the product's shop link (for an ad or WhatsApp)
-  async function copyProductLink(product) {
-    const url = `${shopBase()}/p/${encodeURIComponent(product['pro-id123'])}`;
+  // the product's links: 'l' = its ad page (one page, order form on it), 'p' = in the shop
+  async function copyProductLink(product, kind = 'p') {
+    const url = `${shopBase()}/${kind}/${encodeURIComponent(product['pro-id123'])}`;
     try { await navigator.clipboard.writeText(url); toast('تنسخ الرابط ✓', 'success'); }
     catch (_) { prompt('هاهو الرابط، نسخو:', url); }
   }

@@ -21,8 +21,22 @@ MODELS = [
     ("meta-llama/llama-3.3-70b-instruct", "Meta: Llama 3.3 70B Instruct", 131_072, "0.00000013", "0.0000004", ["text"], []),
     ("mistralai/mistral-large", "Mistral Large", 128_000, "0.000002", "0.000006", ["text"], []),
     ("x-ai/grok-4", "xAI: Grok 4", 256_000, "0.000003", "0.000015", ["text", "image"], ["reasoning"]),
+    ("google/gemini-2.5-flash-image", "Google: Nano Banana (Gemini 2.5 Flash Image)", 32_768, "0.0000003", "0.0000025", ["text", "image"], []),
     ("qwen/qwen3-coder", "Qwen: Qwen3 Coder", 262_144, "0.0000002", "0.0000008", ["text"], []),
 ]
+
+# a 64x64 gradient PNG, built at start
+def _png():
+    import base64, struct, zlib
+    w = h = 64
+    raw = b"".join(b"\x00" + bytes(v for x in range(w) for v in (x * 4, y * 4, 200)) for y in range(h))
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    return "data:image/png;base64," + base64.b64encode(png).decode()
+
+
+PNG = _png()
 
 ANSWER = """أهلاً! هذا **رد تجريبي** من الخادم الوهمي لاختبار الواجهة.
 
@@ -66,7 +80,7 @@ class H(BaseHTTPRequestHandler):
             self._json({"data": [
                 {"id": i, "name": n, "context_length": c, "created": 1750000000 + k,
                  "pricing": {"prompt": p, "completion": o},
-                 "architecture": {"input_modalities": mods, "output_modalities": ["text"]},
+                 "architecture": {"input_modalities": mods, "output_modalities": ["image", "text"] if "image" in i else ["text"]},
                  "supported_parameters": ["temperature", *extra], "description": n + " test model"}
                 for k, (i, n, c, p, o, mods, extra) in enumerate(MODELS)]})
         elif self.path.endswith("/credits"):
@@ -84,6 +98,15 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         self.wfile.write(b": OPENROUTER PROCESSING\n\n")
+        if "image" in body.get("modalities", []):
+            last = body["messages"][-1]["content"]
+            got = isinstance(last, list) and any(p.get("type") == "image_url" for p in last)
+            print("IMAGE REQUEST, input image attached:", got, flush=True)
+            self._chunk({"choices": [{"delta": {"content": "تفضل، هذه الصورة:"}}]})
+            self._chunk({"choices": [{"delta": {"images": [{"type": "image_url", "image_url": {"url": PNG}}]}}]})
+            self._chunk({"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 20, "completion_tokens": 1290, "cost": 0.039}})
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         if body.get("reasoning"):
             for w in "أفكر في السؤال خطوة بخطوة قبل الإجابة...".split(" "):
                 self._chunk({"choices": [{"delta": {"reasoning": w + " "}}]})

@@ -174,6 +174,7 @@ class OpenRouter:
             "free": model_id.endswith(":free") or (prompt == 0 and completion == 0),
             "vision": "image" in inputs,
             "reasoning": "reasoning" in params or "include_reasoning" in params,
+            "image_out": "image" in outputs and not model_id.startswith("openrouter/"),
             "created": int(raw.get("created") or 0),
             "description": str(raw.get("description") or "")[:600],
         }
@@ -360,6 +361,8 @@ def build_chat_body(payload: dict[str, Any]) -> dict[str, Any]:
     effort = payload.get("reasoning_effort")
     if effort in {"low", "medium", "high"}:
         body["reasoning"] = {"effort": effort}
+    if payload.get("image_output"):
+        body["modalities"] = ["image", "text"]
     if payload.get("web_search"):
         body["plugins"] = [{"id": "web"}]
     return body

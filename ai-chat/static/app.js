@@ -234,6 +234,7 @@
     const reasoning = !!(m && m.reasoning);
     $("thinkBtn").disabled = !reasoning;
     $("thinkBtn").title = reasoning ? "تفكير أعمق" : "هذا النموذج لا يدعم التفكير";
+    $("input").placeholder = m && m.image_out ? "صِف الصورة التي تريدها، أو أرفق صورة لتعديلها…" : "اكتب رسالتك…";
   }
 
   function modelMatches(m, q) {
@@ -247,7 +248,7 @@
     const f = S.pickerFilter;
     let list = S.models.filter((m) => modelMatches(m, q) &&
       (f === "all" || (f === "fav" && S.favs.has(m.id)) || (f === "vision" && m.vision) ||
-       (f === "reasoning" && m.reasoning) || (f === "free" && m.free)));
+       (f === "reasoning" && m.reasoning) || (f === "free" && m.free) || (f === "image" && m.image_out)));
 
     const sort = S.pickerSort;
     const price = (m) => (m.prompt || 0) + (m.completion || 0);
@@ -292,6 +293,7 @@
         if (m.free) tags.push('<span class="tag free">FREE</span>');
         if (m.vision) tags.push('<span class="tag vision">صور</span>');
         if (m.reasoning) tags.push('<span class="tag think">تفكير</span>');
+        if (m.image_out) tags.push('<span class="tag gen">يولّد صور</span>');
         if (m.context) tags.push(`<span class="tag">${fmtCtx(m.context)}</span>`);
         row.innerHTML =
           `<span class="slot"></span>` +
@@ -532,7 +534,7 @@
     } else {
       el.innerHTML =
         `<div class="head"><span class="slot"></span><span class="who"></span></div>` +
-        `<div class="reasoning-slot"></div><div class="md" dir="auto"></div><div class="err-slot"></div>` +
+        `<div class="reasoning-slot"></div><div class="md" dir="auto"></div><div class="gen-slot"></div><div class="err-slot"></div>` +
         `<div class="msg-actions"></div>`;
       const model = S.modelMap.get(m.model) || { provider: (m.model || "").split("/")[0], name: m.model };
       el.querySelector(".slot").replaceWith(logoEl(model));
@@ -545,7 +547,7 @@
   function updateAssistant(el, m, live) {
     // reasoning
     const rs = el.querySelector(".reasoning-slot");
-    if (m.reasoning) {
+    if ((m.reasoning || "").trim()) {
       let det = rs.querySelector("details");
       if (!det) {
         det = document.createElement("details");
@@ -563,6 +565,7 @@
       if (!live && det.dataset.auto !== "1") { det.open = false; det.dataset.auto = "1"; }
     }
     // content
+    const gen = m.gen || [];
     const box = el.querySelector(".md");
     if (m.content) {
       box.innerHTML = md(m.content);
@@ -576,10 +579,29 @@
           target.classList.add("cursor");
         }
       }
-    } else if (live && !m.reasoning) {
-      box.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>';
+    } else if (live && !(m.reasoning || "").trim() && !gen.length) {
+      const cmod = S.modelMap.get(m.model);
+      box.innerHTML = cmod && cmod.image_out
+        ? '<span class="gen-wait"><span class="dots"><i></i><i></i><i></i></span> جارٍ توليد الصورة… قد يأخذ دقيقة</span>'
+        : '<span class="dots"><i></i><i></i><i></i></span>';
     } else {
       box.innerHTML = "";
+    }
+    // generated images
+    const gs = el.querySelector(".gen-slot");
+    if (gs.childElementCount !== gen.length) {
+      gs.textContent = "";
+      gen.forEach((src, i) => {
+        const fig = document.createElement("figure");
+        fig.className = "gen-image";
+        const img = document.createElement("img");
+        img.src = src; img.alt = ""; img.loading = "lazy";
+        const a = document.createElement("a");
+        a.href = src; a.download = `image-${m.id.slice(0, 6)}-${i + 1}.png`;
+        a.className = "gen-download"; a.textContent = "⬇ تحميل";
+        fig.append(img, a);
+        gs.appendChild(fig);
+      });
     }
     // error
     const es = el.querySelector(".err-slot");
@@ -621,12 +643,18 @@
     const out = [];
     const sys = (S.system || "").trim();
     if (sys) out.push({ role: "system", content: sys });
+    let lastGen = null;
     for (const msg of upTo) {
       if (msg.role === "assistant") {
-        if (msg.content) out.push({ role: "assistant", content: msg.content });
+        if (msg.content || (msg.gen && msg.gen.length)) {
+          out.push({ role: "assistant", content: msg.content || "[صورة]" });
+        }
+        if (msg.gen && msg.gen.length) lastGen = msg.gen[msg.gen.length - 1];
         continue;
       }
-      const imgs = (m && m.vision && msg.images) ? msg.images : [];
+      let imgs = (m && m.vision && msg.images) ? msg.images : [];
+      if (!imgs.length && lastGen && m && m.vision && lastGen.startsWith("data:image/")) imgs = [lastGen];
+      lastGen = null;
       if (imgs.length) {
         const parts = [];
         if (msg.content) parts.push({ type: "text", text: msg.content });
@@ -701,6 +729,7 @@
     const cm = currentModel();
     if (S.think && cm && cm.reasoning) body.reasoning_effort = "high";
     if (S.web) body.web_search = true;
+    if (cm && cm.image_out) body.image_output = true;
 
     try {
       const res = await fetch("api/chat", {
@@ -738,6 +767,12 @@
               const d = choice.delta || {};
               if (d.reasoning) msg.reasoning += d.reasoning;
               if (d.content) msg.content += d.content;
+              if (Array.isArray(d.images)) {
+                for (const im of d.images) {
+                  const url = im && im.image_url && im.image_url.url;
+                  if (typeof url === "string" && /^data:image\/|^https:\/\//.test(url)) (msg.gen = msg.gen || []).push(url);
+                }
+              }
               if (choice.error) throw new Error(choice.error.message || "خطأ من المزود");
             }
             if (j.usage) msg.usage = { prompt_tokens: j.usage.prompt_tokens, completion_tokens: j.usage.completion_tokens, cost: j.usage.cost };
@@ -746,13 +781,13 @@
           }
         }
       }
-      if (!msg.content && !msg.reasoning) msg.error = "لم يصل أي رد من النموذج";
+      if (!msg.content && !(msg.gen && msg.gen.length) && !(msg.reasoning || "").trim()) msg.error = "لم يصل أي رد من النموذج";
     } catch (e) {
       if (e.name === "AbortError") msg.stopped = true;
       else msg.error = e.message || "حدث خطأ";
     } finally {
       msg.seconds = (performance.now() - t0) / 1000;
-      if (!msg.reasoning) delete msg.reasoning;
+      if (!(msg.reasoning || "").trim()) delete msg.reasoning;
       S.controller = null;
       $("app").classList.remove("busy");
       updateAssistant(el, msg, false);
@@ -932,7 +967,7 @@
     $("messages").addEventListener("click", (e) => {
       const codeBtn = e.target.closest("[data-copy-code]");
       if (codeBtn) { copyText(codeBtn.closest(".code").querySelector("code").textContent, codeBtn); return; }
-      const img = e.target.closest(".msg-images img");
+      const img = e.target.closest(".msg-images img, .gen-image img");
       if (img) { $("viewerImg").src = img.src; $("viewer").showModal(); return; }
       const btn = e.target.closest("[data-act]");
       if (!btn) return;

@@ -345,6 +345,7 @@ kbd {
   border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   color: var(--text); font-size: 14px;
 }
+.msg-error > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .msg-error svg { color: var(--danger); width: 18px; height: 18px; margin-top: 2px; }
 .msg-error button { margin-inline-start: auto; color: var(--accent); font-weight: 600; white-space: nowrap; }
 .stopped-note { font-size: 12px; color: var(--text-3); margin-top: 6px; }
@@ -459,6 +460,16 @@ kbd {
 .tag.free { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
 .tag.vision { color: var(--accent-2); }
 .tag.think { color: var(--accent); }
+.tag.gen { color: var(--warn); }
+.gen-slot { display: flex; flex-direction: column; gap: 12px; }
+.gen-slot:not(:empty) { margin-top: 10px; }
+.gen-image { margin: 0; position: relative; align-self: flex-start; width: min(100%, 560px); }
+.gen-image img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--border); cursor: zoom-in; }
+.gen-download {
+  position: absolute; bottom: 10px; inset-inline-start: 10px; padding: 6px 12px; border-radius: 10px;
+  background: rgba(0, 0, 0, .65); color: #fff; font-size: 13px; text-decoration: none; backdrop-filter: blur(6px);
+}
+.gen-wait { display: inline-flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 14px; }
 .p-price { text-align: end; font: 12px/1.45 var(--mono); color: var(--text-2); direction: ltr; white-space: nowrap; }
 .p-price small { display: block; color: var(--text-3); font-size: 11px; }
 .p-price .free-label { font-family: var(--font); color: var(--ok); font-weight: 600; }

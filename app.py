@@ -43,6 +43,9 @@ MAX_JSON_BYTES = 1_048_576
 ALLOWED_STATUSES = frozenset(
     {"pending", "confirmed", "processing", "shipped", "delivered", "cancelled"}
 )
+# The shop's name and short description for link previews (Facebook, WhatsApp, Google)
+SHOP_NAME = "Amani Boutique Maroc"
+SHOP_DESCRIPTION = "متجر مغربي: توصيل مجاني لجميع المدن، والدفع عند الاستلام."
 PRODUCT_ROUTE_PATTERN = re.compile(r"^/p/[^/]+/?$", re.IGNORECASE)
 CATEGORY_ROUTE_PATTERN = re.compile(r"^/c/[^/]+/?$", re.IGNORECASE)
 TRACKING_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{8,64}$")
@@ -1062,7 +1065,45 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             return None
         return candidate
 
-    def _serve_html(self) -> None:
+    def _link_preview(self, path: str) -> str:
+        """<title> and Open Graph tags: what Facebook, WhatsApp and Google show for a link.
+        A product link (/p/<id>) shows the product's own name, description and photo."""
+        site = SHOP_NAME
+        title, description, image = site, SHOP_DESCRIPTION, ""
+        match = PRODUCT_ROUTE_PATTERN.fullmatch(path)
+        product = None
+        if match:
+            slug = unquote(path.rstrip("/").rsplit("/", 1)[-1])
+            catalog = getattr(self.server.store, "catalog", None)
+            product = catalog.find(slug) if catalog else None
+        host = self._request_host()
+        origin = f"https://{host}" if host else ""
+        if product:
+            name = " ".join(str(product.get("title") or "").split())[:120]
+            if name:
+                title = f"{name} | {site}"
+            text = " ".join(str(product.get("description") or "").split())
+            if text:
+                description = text[:200] + ("…" if len(text) > 200 else "")
+            image = str(product.get("image") or "")
+            if image.startswith("/") and origin:
+                image = origin + image
+        esc = lambda value: html.escape(value, quote=True)
+        tags = [
+            f"<title>{esc(title)}</title>",
+            f'<meta name="description" content="{esc(description)}">',
+            f'<meta property="og:site_name" content="{esc(site)}">',
+            f'<meta property="og:type" content="{"product" if product else "website"}">',
+            f'<meta property="og:title" content="{esc(title)}">',
+            f'<meta property="og:description" content="{esc(description)}">',
+        ]
+        if origin:
+            tags.append(f'<meta property="og:url" content="{esc(origin + path)}">')
+        if image.startswith("https://"):
+            tags.append(f'<meta property="og:image" content="{esc(image)}">')
+        return "\n    ".join(tags)
+
+    def _serve_html(self, path: str = "/") -> None:
         html_path = self.server.config.html_file.resolve()
         if not html_path.is_file():
             self._send_error(
@@ -1071,6 +1112,14 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             )
             return
         body = html_path.read_bytes()
+        try:
+            page = body.decode("utf-8")
+            start, end = page.find("<title>"), page.find("</title>")
+            if start >= 0 and end > start:
+                page = page[:start] + self._link_preview(path) + page[end + len("</title>"):]
+                body = page.encode("utf-8")
+        except (UnicodeDecodeError, OSError, ValueError):
+            LOGGER.exception("link preview skipped for %s", path)
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -1501,7 +1550,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             or PRODUCT_ROUTE_PATTERN.fullmatch(path)
             or CATEGORY_ROUTE_PATTERN.fullmatch(path)
         ):
-            self._serve_html()
+            self._serve_html(path)
             return
             
         # روابط API

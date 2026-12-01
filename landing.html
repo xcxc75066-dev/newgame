@@ -29,6 +29,8 @@
   .stack { margin: 18px -16px 0; display: flex; flex-direction: column; }
   .stack .media { margin: 0; border: 0; border-radius: 0; }
   .stack img { width: 100%; height: auto; display: block; }
+  /* room for each photo before it arrives: the page does not jump, and the form is not "seen" at once */
+  .media img:not(.ok) { min-height: 100vw; max-height: 560px; background: #eee; }
   .media img { width: 100%; height: auto; }
   .media video { width: 100%; max-height: 78vh; background: #111; }
   .sound { position: absolute; bottom: 12px; left: 12px; border: 0; border-radius: 999px; padding: 8px 12px; background: rgba(0,0,0,.6); color: #fff; font: 700 .85rem Alexandria, sans-serif; }
@@ -194,10 +196,19 @@
     const photos = [product.image, ...(product.gallery || [])].filter((u, i, a) => u && a.indexOf(u) === i);
     let seen = 1;
     const watcher = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
-      entries.forEach((e) => { if (e.isIntersecting) seen = Math.max(seen, Number(e.target.dataset.n || 1)); });
+      entries.forEach((e) => {
+        const img = e.target.querySelector('img');
+        // counted only once the photo is really there on the screen
+        if (e.isIntersecting && img && img.classList.contains('ok')) seen = Math.max(seen, Number(e.target.dataset.n || 1));
+      });
     }, { threshold: 0.5 }) : null;
     const photoBox = (url, n) => {
-      const box = el('div', { class: 'media', 'data-n': String(n) }, el('img', { src: url, alt: product.title, loading: n > 1 ? 'lazy' : 'eager' }));
+      const img = el('img', { src: url, alt: product.title, loading: n > 1 ? 'lazy' : 'eager' });
+      const ready = () => { img.classList.add('ok'); if (watcher) { watcher.unobserve(box); watcher.observe(box); } };
+      img.addEventListener('load', ready);
+      img.addEventListener('error', () => img.classList.add('ok'));
+      const box = el('div', { class: 'media', 'data-n': String(n) }, img);
+      if (img.complete && img.naturalHeight) img.classList.add('ok');
       if (watcher) watcher.observe(box);
       return box;
     };
@@ -382,7 +393,9 @@
     };
     addEventListener('scroll', onScroll, { passive: true });
     if ('IntersectionObserver' in window) {
-      new IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting) step('form_seen'); }), { threshold: 0.3 }).observe(form);
+      // only when they scrolled down to it (not because the photos were still loading)
+      new IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting && scrollY > 150) step('form_seen'); }), { threshold: 0.3 }).observe(form);
+      addEventListener('scroll', () => { const r = form.getBoundingClientRect(); if (scrollY > 150 && r.top < innerHeight * 0.8 && r.bottom > 0) step('form_seen'); }, { passive: true });
     }
     document.getElementById('topBtn')?.addEventListener('click', () => step('top_button'));
     stickyBtn.addEventListener('click', () => step('sticky_button'));

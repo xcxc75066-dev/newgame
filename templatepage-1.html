@@ -3848,6 +3848,19 @@
             return value;
         }
 
+        // A visitor who lands straight on a product (from an ad) has no shop page "behind" it:
+        // the back button would leave the site. Put the shop's home page behind the product,
+        // so the first "back" closes the product (and can ask why) and shows the shop.
+        (function landingBackStep() {
+            if (!/^\/p\/[^/]+\/?$/i.test(window.location.pathname)) return;
+            if (window.history.state && window.history.state.amaniLanding) return; // after a reload
+            try {
+                const here = window.location.pathname + window.location.search + window.location.hash;
+                window.history.replaceState({ amaniHome: true }, '', '/' + window.location.search);
+                window.history.pushState({ amaniLanding: true }, '', here);
+            } catch (_) { /* old browser: back leaves the site, as before */ }
+        })();
+
         function trackSource() {
             const params = new URLSearchParams(window.location.search);
             const utm = String(params.get('utm_source') || '').toLowerCase();

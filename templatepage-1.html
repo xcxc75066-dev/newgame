@@ -4,7 +4,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="google" content="notranslate">
     <!-- Languages: Arabic by default, French, English (no Google Translate) -->
-    <script src="/assets/i18n.js?v=14"></script>
+    <script src="/assets/i18n.js?v=15"></script>
     <title>Amani Boutique Maroc</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <meta name="theme-color" content="#0A3A2A">
@@ -159,7 +159,8 @@
             font-size: 1rem;
             cursor: pointer;
         }
-        .why-title { margin: 2px 0 10px; padding-inline-end: 40px; font-weight: 800; font-size: 0.95rem; }
+        .why-title { margin: 2px 0 4px; padding-inline-end: 40px; font-weight: 800; font-size: 0.95rem; }
+        .why-kind { margin: 0 0 10px; color: var(--text-muted); font-size: 0.8rem; line-height: 1.6; }
         .why-body { display: flex; flex-wrap: wrap; gap: 6px; }
         .why-chip {
             border: 1.5px solid var(--border-color);
@@ -5160,17 +5161,20 @@
             const title = document.createElement('p');
             title.className = 'why-title';
             title.textContent = 'What stopped you from ordering this product?';
+            const kind = document.createElement('p');
+            kind.className = 'why-kind';
+            kind.textContent = 'Your opinion matters a lot to us 🙏 One tap helps us serve you better.';
             const body = document.createElement('div');
             body.className = 'why-body';
-            const thanks = '🙏 Thank you, your answer helps us';
-            const step = (heading, children) => { title.textContent = heading; body.replaceChildren(...children); };
+            const thanks = '💚 Thank you so much for your time! We got your answer and will use it to serve you better.';
+            const step = (heading, children, note) => { title.textContent = heading; kind.textContent = note; body.replaceChildren(...children); };
             const answers = WHY_ANSWERS.map(([key, emoji, label]) => whyButton(`${emoji} ${label}`, () => {
                 trackEvent('survey_answer', { product, value: key });
                 if (key === 'price') {
                     step('How much would you pay for it?', WHY_PRICES.map(([value, text]) => whyButton(text, () => {
                         trackEvent('survey_price', { product, value });
                         finishWhy(thanks);
-                    })));
+                    })), 'Your answer helps us offer the best possible price 🤝');
                 } else if (key === 'other') {
                     const input = document.createElement('input');
                     input.type = 'text';
@@ -5185,14 +5189,14 @@
                     const row = document.createElement('div');
                     row.className = 'why-other';
                     row.append(input, send);
-                    step('Tell us in a few words', [row]);
+                    step('Tell us in a few words', [row], 'We read every note carefully ✍️');
                     setTimeout(() => input.focus(), 50);
                 } else {
                     finishWhy(thanks);
                 }
             }));
             body.replaceChildren(...answers);
-            sheet.replaceChildren(close, title, body);
+            sheet.replaceChildren(close, title, kind, body);
             requestAnimationFrame(() => sheet.classList.add('open'));
         }
 

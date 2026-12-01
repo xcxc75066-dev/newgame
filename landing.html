@@ -25,52 +25,56 @@
   .brand-logo .logo-sub { fill: var(--gold); }
   .wrap { max-width: 540px; margin: 0 auto; padding: 0 16px; }
   .media { margin: 14px 0; border-radius: 18px; overflow: hidden; background: #fff; border: 1px solid var(--line); position: relative; }
+  /* the photos, stuck one under the other with no gap (they carry their own captions) */
+  .stack { margin: 18px -16px 0; display: flex; flex-direction: column; }
+  .stack .media { margin: 0; border: 0; border-radius: 0; }
+  .stack img { width: 100%; height: auto; display: block; }
   .media img { width: 100%; height: auto; }
   .media video { width: 100%; max-height: 78vh; background: #111; }
   .sound { position: absolute; bottom: 12px; left: 12px; border: 0; border-radius: 999px; padding: 8px 12px; background: rgba(0,0,0,.6); color: #fff; font: 700 .85rem Alexandria, sans-serif; }
-  h1 { font-size: 1.35rem; line-height: 1.55; margin: 8px 0 6px; text-align: center; }
+  h1 { font-size: 1.75rem; line-height: 1.5; margin: 10px 0 8px; text-align: center; font-weight: 700; }
   .price { display: flex; justify-content: center; align-items: baseline; gap: 12px; direction: ltr; }
-  .price b { color: var(--green); font-size: 2.1rem; }
-  .price s { color: #9a9a9a; font-size: 1.05rem; }
-  .promise { text-align: center; margin: 8px 0 4px; color: var(--green); font-weight: 700; font-size: .95rem; }
-  .trust { display: flex; justify-content: center; gap: 6px 14px; flex-wrap: wrap; color: var(--muted); font-size: .8rem; margin: 6px 0; }
-  .cta { display: flex; justify-content: center; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 14px; background: var(--green); color: #fff; font: 700 1.05rem Alexandria, sans-serif; padding: 16px; margin: 14px 0 4px; cursor: pointer; text-decoration: none; }
+  .price b { color: var(--green); font-size: 2.6rem; }
+  .price s { color: #9a9a9a; font-size: 1.25rem; }
+  .promise { text-align: center; margin: 10px 0 6px; color: var(--green); font-weight: 700; font-size: 1.15rem; }
+  .trust { display: flex; justify-content: center; gap: 6px 14px; flex-wrap: wrap; color: var(--muted); font-size: .95rem; margin: 8px 0; }
+  .cta { display: flex; justify-content: center; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 999px; background: var(--green); color: #fff; font: 700 1.2rem Alexandria, sans-serif; padding: 18px; margin: 16px 0 4px; cursor: pointer; text-decoration: none; }
   .cta:disabled { background: #9a9a9a; }
-  .line { font-size: 1.05rem; font-weight: 700; text-align: center; margin: 24px 6px 0; line-height: 1.7; }
+  .line { font-size: 1.4rem; font-weight: 700; text-align: center; margin: 28px 6px 0; line-height: 1.6; color: var(--green); }
   .more { margin: 22px 0 0; padding: 0; list-style: none; }
-  .more li { margin: 8px 0; padding-inline-start: 22px; position: relative; line-height: 1.7; }
+  .more li { margin: 10px 0; padding-inline-start: 26px; position: relative; line-height: 1.7; font-size: 1.15rem; }
   .more li::before { content: "✔"; position: absolute; inset-inline-start: 0; color: var(--green); }
-  .form { background: #fff; border: 2px solid var(--green); border-radius: 20px; padding: 18px 16px; margin: 26px 0 10px; scroll-margin-top: 12px; }
-  .form h2 { margin: 0 0 4px; text-align: center; font-size: 1.2rem; color: var(--green); }
-  .form .sub { margin: 0 0 14px; text-align: center; color: var(--muted); font-size: .85rem; }
-  .form input { width: 100%; border: 1.5px solid var(--line); border-radius: 12px; padding: 14px; font: 400 16px Alexandria, sans-serif; margin-bottom: 10px; background: #fff; color: var(--text); }
-  .form input:focus { outline: none; border-color: var(--green); }
+  .form { background: #fff; border: 2px solid var(--green); border-radius: 22px; padding: 22px 18px; margin: 28px 0 12px; scroll-margin-top: 12px; }
+  .form h2 { margin: 0 0 6px; text-align: center; font-size: 1.55rem; line-height: 1.5; color: var(--green); }
+  .form .sub { margin: 0 0 18px; text-align: center; color: var(--muted); font-size: 1rem; }
+  .form input { width: 100%; border: 2px solid var(--green); border-radius: 999px; padding: 17px 22px; font: 400 17px Alexandria, sans-serif; margin-bottom: 14px; background: #fff; color: var(--text); }
+  .form input:focus { outline: none; box-shadow: 0 0 0 3px rgba(10,58,42,.15); }
   .form input.bad { border-color: var(--red); }
   .group { margin: 4px 0 12px; }
-  .group p { margin: 0 0 8px; font-weight: 700; font-size: .92rem; }
+  .group p { margin: 0 0 10px; font-weight: 700; font-size: 1.1rem; }
   .group p span { color: var(--green); }
   .choices { display: flex; flex-wrap: wrap; gap: 8px; }
-  .choice { min-width: 52px; min-height: 42px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; color: var(--text); font: 700 .9rem Alexandria, sans-serif; cursor: pointer; }
+  .choice { min-width: 56px; min-height: 46px; padding: 0 16px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; color: var(--text); font: 700 .9rem Alexandria, sans-serif; cursor: pointer; }
   .choice.on { background: var(--green); border-color: var(--green); color: #fff; }
   .choice.swatch { min-width: 0; padding: 4px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; gap: 4px; background: transparent; border: 0; }
   .choice.swatch i { width: 40px; height: 40px; border-radius: 11px; border: 1px solid rgba(0,0,0,.15); display: block; }
   .choice.swatch small { font-size: .75rem; color: var(--text); }
   .choice.swatch.on i { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--green); }
   .choice:disabled { opacity: .35; text-decoration: line-through; }
-  .qty { display: flex; justify-content: space-between; align-items: center; margin: 6px 0 8px; font-weight: 700; }
+  .qty { display: flex; justify-content: space-between; align-items: center; margin: 6px 0 10px; font-weight: 700; font-size: 1.1rem; }
   .qty div { display: flex; align-items: center; gap: 14px; direction: ltr; }
-  .qty button { width: 40px; height: 40px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; font-size: 1.2rem; cursor: pointer; }
-  .total { display: flex; justify-content: space-between; font-weight: 700; padding: 12px 0 2px; border-top: 1px dashed var(--line); }
+  .qty button { width: 46px; height: 46px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; font-size: 1.2rem; cursor: pointer; }
+  .total { display: flex; justify-content: space-between; font-weight: 700; font-size: 1.15rem; padding: 14px 0 2px; border-top: 1px dashed var(--line); }
   .total b { direction: ltr; color: var(--green); }
   .stock { color: var(--red); font-weight: 700; text-align: center; margin: 8px 0 0; font-size: .9rem; }
   .error { color: var(--red); text-align: center; font-size: .88rem; min-height: 1.2em; margin: 8px 0 0; }
-  .note { text-align: center; color: var(--muted); font-size: .82rem; margin: 6px 0 0; }
+  .note { text-align: center; color: var(--muted); font-size: .95rem; margin: 8px 0 0; line-height: 1.7; }
   .done { text-align: center; padding: 10px 0; }
-  .done b { display: block; font-size: 1.3rem; color: var(--green); margin-bottom: 8px; }
-  .done p { margin: 6px 0; line-height: 1.8; }
+  .done b { display: block; font-size: 1.6rem; color: var(--green); margin-bottom: 10px; }
+  .done p { margin: 8px 0; line-height: 1.8; font-size: 1.1rem; }
   .faq { margin: 24px 0; }
-  .faq h3 { font-size: 1rem; margin: 0 0 8px; }
-  .faq details { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; font-size: .9rem; }
+  .faq h3 { font-size: 1.3rem; margin: 0 0 10px; }
+  .faq details { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 10px; font-size: 1.05rem; }
   .faq summary { font-weight: 700; cursor: pointer; }
   .faq p { margin: 8px 0 0; color: var(--muted); line-height: 1.7; }
   .faq a { color: var(--green); font-weight: 700; }
@@ -80,6 +84,19 @@
   .sticky.away { transform: translateY(120%); }
   .sticky .cta { margin: 0 auto; max-width: 508px; }
   .missing { text-align: center; padding: 60px 20px; }
+  .why-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; max-height: 46vh; overflow-y: auto; padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+    background: #fff; border-radius: 20px 20px 0 0; box-shadow: 0 -10px 30px rgba(0,0,0,.18); transform: translateY(110%); transition: transform .3s ease; }
+  .why-sheet.open { transform: translateY(0); }
+  .why-close { position: absolute; top: 10px; left: 12px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: #eee; font-size: 1rem; cursor: pointer; }
+  .why-title { margin: 2px 0 4px; padding-left: 40px; font-weight: 700; font-size: 1.1rem; }
+  .why-kind { margin: 0 0 12px; color: var(--muted); font-size: .9rem; line-height: 1.6; }
+  .why-body { display: flex; flex-wrap: wrap; gap: 8px; }
+  .why-chip { border: 1.5px solid var(--line); background: #fff; color: var(--text); border-radius: 999px; padding: 9px 13px; font: 600 .9rem Alexandria, sans-serif; cursor: pointer; }
+  .why-chip:active { background: var(--green); color: #fff; }
+  .why-other { display: flex; gap: 8px; width: 100%; }
+  .why-other input { flex: 1; min-width: 0; border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; font: 16px Alexandria, sans-serif; }
+  .why-send { background: var(--green) !important; color: #fff !important; }
+  .why-thanks { text-align: center; padding: 18px 6px; font-weight: 700; color: var(--green); font-size: 1.1rem; line-height: 1.8; }
 </style>
 </head>
 <body>
@@ -199,12 +216,8 @@
     );
     page.append(...top);
     let n = 1;
-    const rest = sentences.slice();
-    photos.forEach((url) => {
-      if (rest.length) page.append(el('p', { class: 'line', text: rest.shift() }));
-      page.append(photoBox(url, ++n));
-    });
-    if (rest.length) page.append(el('ul', { class: 'more' }, ...rest.map((t) => el('li', { text: t }))));
+    if (photos.length) page.append(el('div', { class: 'stack' }, ...photos.map((url) => photoBox(url, ++n))));
+    if (sentences.length) page.append(el('ul', { class: 'more' }, ...sentences.map((t) => el('li', { text: t }))));
 
     // ---------------- the order form, right here (no cart)
     const groups = Array.isArray(product.colors) ? product.colors.filter((g) => g && Array.isArray(g.options) && g.options.length) : [];
@@ -259,8 +272,8 @@
     });
 
     const form = el('form', { class: 'form', id: 'order', novalidate: true },
-      el('h2', { text: 'اطلب الآن' }),
-      el('p', { class: 'sub', text: 'املأ معلوماتك، وسنتصل بك لتأكيد الطلب' }),
+      el('h2', { text: 'أدخل معلوماتك واضغط على تأكيد الطلب 👇' }),
+      el('p', { class: 'sub', text: 'سنتصل بك لتأكيد الطلب قبل إرساله' }),
       ...groupBoxes,
       name, phone, address,
       el('div', { class: 'qty' }, el('span', { text: 'الكمية' }), el('div', {},
@@ -312,8 +325,7 @@
         form.replaceChildren(el('div', { class: 'done' },
           el('b', { text: '✅ تم استلام طلبك، شكراً لك!' }),
           el('p', { text: `رقم الطلب: ${data.order_number || ''}` }),
-          el('p', { text: 'سنتصل بك قريباً لتأكيد الطلب. التوصيل مجاني، وتدفع عند الاستلام.' }),
-          el('a', { class: 'cta', href: '/', text: 'تصفح منتجات أخرى' })));
+          el('p', { text: 'سنتصل بك قريباً لتأكيد الطلب. التوصيل مجاني، وتدفع عند الاستلام.' })));
         document.getElementById('sticky').hidden = true;
         form.scrollIntoView({ block: 'center' });
       } catch (err) {
@@ -351,15 +363,72 @@
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); else since = Date.now(); });
     window.addEventListener('pagehide', flush);
 
-    // ---------------- back from an ad: show the shop instead of leaving
+    // ---------------- back from an ad: one short question (10 s or more, no order), then the shop
+    const openedAt = Date.now();
+    let ordered = false;
+    form.addEventListener('submit', () => { ordered = true; });
+    const WHY_KEY = 'amani-why-at';
+    const askable = () => !ordered && !ownerKey() && Date.now() - openedAt >= 10000
+      && !(Number(store(WHY_KEY) || 0) && Date.now() - Number(store(WHY_KEY)) < 7 * 86400000);
+    const goShop = () => { flush(); location.replace('/' + location.search); };
+    let sheet = null;
+    function ask() {
+      store(WHY_KEY, String(Date.now()));
+      track('survey_shown', { product: pid });
+      const title = el('p', { class: 'why-title', text: 'ما الذي منعك من طلب هذا المنتج؟' });
+      const kind = el('p', { class: 'why-kind', text: 'رأيك يهمّنا كثيراً 🙏 ضغطة واحدة تساعدنا على خدمتك بشكل أفضل.' });
+      const body = el('div', { class: 'why-body' });
+      const thanks = () => {
+        sheet.replaceChildren(el('div', { class: 'why-thanks', text: '💚 شكراً جزيلاً على وقتك! وصلنا رأيك، وسنعمل به لنخدمك بشكل أفضل.' }));
+        setTimeout(goShop, 1600);
+      };
+      const chip = (label, onclick, extra = '') => el('button', { type: 'button', class: `why-chip${extra}`, text: label, onclick });
+      const answers = [['price', '💰 السعر مرتفع قليلاً'], ['photos', '📸 أريد صوراً أو فيديو أكثر'], ['quality', '🤔 لست متأكداً من الجودة'],
+        ['trust', '🚚 لا أثق في التوصيل أو الموقع'], ['fit', '📏 لا أعرف إن كان مناسباً لي'], ['browsing', '👀 أتصفح فقط، ليس الآن'], ['other', '✍️ سبب آخر']];
+      body.append(...answers.map(([key, label]) => chip(label, () => {
+        track('survey_answer', { product: pid, value: key });
+        if (key === 'price') {
+          title.textContent = 'كم كنت ستدفع مقابله؟';
+          kind.textContent = 'إجابتك تساعدنا على تقديم أفضل سعر ممكن 🤝';
+          body.replaceChildren(...[['lt200', 'أقل من 200 درهم'], ['200_300', 'من 200 إلى 300 درهم'], ['300_400', 'من 300 إلى 400 درهم']]
+            .map(([value, text]) => chip(text, () => { track('survey_price', { product: pid, value }); thanks(); })));
+        } else if (key === 'other') {
+          title.textContent = 'أخبرنا في بضع كلمات';
+          kind.textContent = 'كل ملاحظة منك نقرؤها باهتمام ✍️';
+          const input = el('input', { type: 'text', maxlength: '160', placeholder: 'اكتبه في بضع كلمات' });
+          body.replaceChildren(el('div', { class: 'why-other' }, input, chip('إرسال', () => {
+            const text = input.value.trim();
+            if (text.length >= 2) track('survey_text', { product: pid, value: text });
+            thanks();
+          }, ' why-send')));
+          setTimeout(() => input.focus(), 50);
+        } else {
+          thanks();
+        }
+      })));
+      sheet = el('div', { class: 'why-sheet', role: 'dialog' },
+        el('button', { type: 'button', class: 'why-close', 'aria-label': 'إغلاق', text: '✕', onclick: () => { track('survey_close', { product: pid }); goShop(); } }),
+        title, kind, body);
+      document.body.append(sheet);
+      requestAnimationFrame(() => sheet.classList.add('open'));
+    }
+    const landingUrl = location.pathname + location.search;
     if (!(history.state && history.state.amaniLanding)) {
       try {
-        const here = location.pathname + location.search;
         history.replaceState({ amaniShop: true }, '', '/' + location.search);
-        history.pushState({ amaniLanding: true }, '', here);
+        history.pushState({ amaniLanding: true }, '', landingUrl);
       } catch (_) { /* old browser */ }
     }
-    window.addEventListener('popstate', (event) => { if (event.state && event.state.amaniShop) { flush(); location.replace('/' + location.search); } });
+    window.addEventListener('popstate', (event) => {
+      if (!(event.state && event.state.amaniShop)) return;
+      if (sheet) { goShop(); return; }                 // back again while the question is open: leave it
+      if (askable()) {
+        try { history.pushState({ amaniLanding: true }, '', landingUrl); } catch (_) { /* ignore */ }
+        ask();
+        return;
+      }
+      goShop();
+    });
   })();
   </script>
 </body>

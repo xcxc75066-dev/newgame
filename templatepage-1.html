@@ -4,7 +4,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="google" content="notranslate">
     <!-- Languages: Arabic by default, French, English (no Google Translate) -->
-    <script src="/assets/i18n.js?v=11"></script>
+    <script src="/assets/i18n.js?v=12"></script>
     <title>Amani Boutique Maroc</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <meta name="theme-color" content="#0A3A2A">
@@ -3881,6 +3881,16 @@
                 })
                 .catch(() => showToast('❌ This link has expired. Open it again from the CMS.'));
         })();
+
+        // 🌐 the first-visit language window (assets/i18n.js): shown / language chosen
+        window.__amaniLangHook = function () {
+            const queue = window.__amaniLang || [];
+            while (queue.length) {
+                const [type, value] = queue.shift();
+                trackEvent(type, value ? { value } : {});
+            }
+        };
+        window.__amaniLangHook();
 
         function trackingIdsForOrder() {
             const ids = trackIds();

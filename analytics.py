@@ -41,7 +41,9 @@ except Exception:  # pragma: no cover - no tz database
 
 LOGGER = logging.getLogger("amani.analytics")
 
-EVENT_TYPES = frozenset({"visit", "product_view", "add_to_cart", "checkout_open", "search", "product_time", "video"})
+EVENT_TYPES = frozenset({"visit", "product_view", "add_to_cart", "checkout_open", "search", "product_time", "video",
+                         "lang_shown", "lang_chosen"})  # the first-visit language window
+LANGUAGES = frozenset({"ar", "fr", "en"})
 PRODUCT_EVENTS = frozenset({"product_view", "add_to_cart", "product_time", "video"})
 VIDEO_MARKS = frozenset({"play", "q25", "q50", "q75", "end", "sound"})
 MAX_PRODUCT_SECONDS = 600
@@ -331,6 +333,10 @@ class Analytics:
             value = str(payload.get("value") or "")
             if value not in VIDEO_MARKS:
                 return False
+        elif kind == "lang_chosen":
+            value = str(payload.get("value") or "")
+            if value not in LANGUAGES:
+                return False
         source = str(payload.get("src") or "")
         source = source if source in SOURCES else ("direct" if kind == "visit" else "")
         campaign = str(payload.get("campaign") or "").strip()
@@ -541,6 +547,20 @@ class Analytics:
                     "SELECT device, COUNT(DISTINCT visitor) AS n FROM events WHERE ts >= ? AND ts < ? AND device <> ''"
                     " GROUP BY device", (t0, t1))
             })
+            # 🌐 the language window on the first visit: who chose a language, who left before
+            shown = {row[0] for row in connection.execute(
+                "SELECT DISTINCT visitor FROM events WHERE type = 'lang_shown' AND ts >= ? AND ts < ?", (t0, t1))}
+            chosen: dict[str, str] = {}
+            for row in connection.execute(
+                    "SELECT visitor, value FROM events WHERE type = 'lang_chosen' AND ts >= ? AND ts < ? ORDER BY ts",
+                    (t0, t1)):
+                if row["visitor"] in shown:
+                    chosen[row["visitor"]] = row["value"]
+            language = {
+                "shown": len(shown), "chosen": len(chosen), "left": len(shown) - len(chosen),
+                "left_pct": _pct(len(shown) - len(chosen), len(shown)),
+                "by_language": dict(Counter(chosen.values())),
+            }
             searches = Counter()
             empty_searches = Counter()
             for row in connection.execute(
@@ -627,6 +647,7 @@ class Analytics:
                                 key=lambda c: (-campaign_orders.get(c, 0), -campaign_visitors.get(c, 0)))[:10]
             ],
             "devices": [{"device": d, "label": DEVICE_LABELS.get(d, d), "visitors": n} for d, n in devices.most_common()],
+            "language": language,
             "cities": [{"city": c, "orders": n} for c, n in cities.most_common(10)],
             "variants": [{"option": v, "quantity": n} for v, n in variants.most_common(10)],
             "statuses_30d": [{"status": s, "label": STATUS_LABELS.get(s, s), "orders": n} for s, n in month_statuses.most_common()],

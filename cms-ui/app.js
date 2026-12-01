@@ -2073,6 +2073,18 @@
       if (o.campaigns.length) parts.push(card('target', 'الإعلانات (utm_campaign)', table(['الحملة', 'زوار', 'طلبات'], o.campaigns.map((x) => [x.campaign, x.visitors, x.orders]))));
       const pills = (items, render) => h('div', { class: 'kv' }, ...items.map((x) => h('span', { text: render(x) })));
       if (o.devices.length) parts.push(card('device', 'الأجهزة', pills(o.devices, (x) => `${x.label.replace(/^\S+\s/, '')}: ${x.visitors}`)));
+      const lang = o.language;
+      if (lang && lang.shown) {
+        const LANG_NAMES = { ar: 'العربية', fr: 'Français', en: 'English' };
+        parts.push(card('chat', 'اختيار اللغة (أول زيارة)',
+          table(['', 'عدد الزوار'], [
+            ['شافو شباك اللغة', lang.shown],
+            ['✅ اختارو لغة وكملو', lang.chosen],
+            ['🚪 خرجو بلا ما يختارو', `${lang.left} (${lang.left_pct})`]
+          ]),
+          Object.keys(lang.by_language || {}).length
+            ? pills(Object.entries(lang.by_language).sort((a, b) => b[1] - a[1]), ([k, n]) => `${LANG_NAMES[k] || k}: ${n}`) : null));
+      }
       if (o.cities.length) parts.push(card('city', 'المدن (من الطلبات)', pills(o.cities, (x) => `${x.city}: ${x.orders}`)));
       if (o.variants.length) parts.push(card('ruler', 'الأحجام والخيارات المطلوبة', pills(o.variants, (x) => `${x.option}: ×${x.quantity}`)));
       if (o.statuses_30d.length) parts.push(card('box', 'حالة الطلبات (آخر 30 يوم)', pills(o.statuses_30d, (x) => `${x.label}: ${x.orders}`),

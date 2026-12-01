@@ -281,8 +281,16 @@
   window.alert = function (message) { var r = translateText(message); nativeAlert.call(window, r === null ? message : r); };
 
   // ------------------------------------------------------------- picker
+  // Statistics: the shop page sends these (window.__amaniLang queue, read by the page script)
+  var firstWindow = false;
+  function report(type, value) {
+    (window.__amaniLang = window.__amaniLang || []).push([type, value || '']);
+    if (typeof window.__amaniLangHook === 'function') window.__amaniLangHook();
+  }
+
   function choose(next) {
     if (LANGS.indexOf(next) < 0) return;
+    if (firstWindow) { firstWindow = false; report('lang_chosen', next); }
     try { localStorage.setItem(KEY, JSON.stringify({ lang: next, at: Date.now() })); } catch (_) { /* private mode */ }
     if (next === lang && chosen) { closePicker(); return; }
     window.location.reload();
@@ -338,6 +346,7 @@
     box.appendChild(card);
     document.body.appendChild(box);
     document.body.style.overflow = 'hidden';
+    if (!closable) { firstWindow = true; report('lang_shown'); }
   }
 
   document.addEventListener('keydown', function (event) {

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
+<title>AI Chat</title>
+<link rel="icon" href="static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- ============ Sidebar ============ -->
+  <aside class="sidebar" id="sidebar" aria-label="المحادثات">
+    <div class="sidebar-head">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 2.5l2.2 5.6 5.8.5-4.4 3.8 1.4 5.8L12 15.2 6.9 18.2l1.4-5.8L4 8.6l5.8-.5z"/></svg>
+        </span>
+        <span class="brand-name">AI Chat</span>
+      </div>
+      <button class="icon-btn only-mobile" id="closeSidebar" title="إغلاق" aria-label="إغلاق">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <button class="new-chat" id="newChat">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      <span>محادثة جديدة</span>
+      <kbd>Ctrl ⇧ O</kbd>
+    </button>
+
+    <label class="search">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg>
+      <input id="chatSearch" type="search" placeholder="ابحث في المحادثات" autocomplete="off">
+    </label>
+
+    <nav class="chat-list" id="chatList"></nav>
+
+    <div class="sidebar-foot">
+      <button class="foot-btn" id="openSettings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>
+        <span>الإعدادات</span>
+      </button>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <!-- ============ Main ============ -->
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-start">
+        <button class="icon-btn" id="toggleSidebar" title="القائمة" aria-label="القائمة">
+          <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M15 4.5v15"/></svg>
+        </button>
+        <button class="model-btn" id="modelBtn" aria-haspopup="dialog">
+          <span class="model-logo" id="modelLogo">·</span>
+          <span class="model-text">
+            <span class="model-name" id="modelName">اختر النموذج</span>
+            <span class="model-sub" id="modelSub">جارٍ التحميل…</span>
+          </span>
+          <svg class="chev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg>
+        </button>
+      </div>
+      <div class="topbar-end">
+        <button class="credits" id="credits" title="الرصيد المتبقي في OpenRouter — اضغط للتحديث">
+          <span class="credits-dot" id="creditsDot"></span>
+          <span class="credits-label">الرصيد</span>
+          <span class="credits-value" id="creditsValue" dir="ltr">—</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="thread" id="thread" aria-live="polite">
+      <div class="welcome" id="welcome">
+        <div class="welcome-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 2.5l2.2 5.6 5.8.5-4.4 3.8 1.4 5.8L12 15.2 6.9 18.2l1.4-5.8L4 8.6l5.8-.5z"/></svg>
+        </div>
+        <h1 id="welcomeTitle">بماذا يمكنني مساعدتك اليوم؟</h1>
+        <p class="welcome-model" id="welcomeModel"></p>
+        <div class="suggestions" id="suggestions">
+          <button data-prompt="اشرح لي فكرة معقدة بأسلوب بسيط مع أمثلة من الحياة اليومية: ">اشرح فكرة بأسلوب بسيط</button>
+          <button data-prompt="اكتب لي كود نظيف وموثق يقوم بـ: ">اكتب كود</button>
+          <button data-prompt="ترجم النص التالي ترجمة احترافية:&#10;&#10;">ترجم نصاً</button>
+          <button data-prompt="ساعدني أكتب رسالة احترافية بخصوص: ">اكتب رسالة احترافية</button>
+        </div>
+      </div>
+      <div class="messages" id="messages"></div>
+    </section>
+
+    <div class="composer-wrap">
+      <button class="to-bottom" id="toBottom" title="إلى الأسفل" aria-label="إلى الأسفل">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+      </button>
+      <form class="composer" id="composer" autocomplete="off">
+        <div class="attachments" id="attachments"></div>
+        <textarea id="input" rows="1" dir="auto" placeholder="اكتب رسالتك…" aria-label="رسالتك"></textarea>
+        <div class="composer-bar">
+          <div class="composer-tools">
+            <button type="button" class="tool-btn" id="attachBtn" title="إرفاق صورة">
+              <svg viewBox="0 0 24 24"><path d="M20.5 11.5l-8.3 8.3a5 5 0 01-7.1-7.1l8.3-8.3a3.3 3.3 0 014.7 4.7l-8.3 8.3a1.7 1.7 0 01-2.4-2.4l7.6-7.6"/></svg>
+            </button>
+            <button type="button" class="tool-btn toggle" id="webBtn" title="البحث في الإنترنت (تكلفة إضافية)" aria-pressed="false">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/></svg>
+              <span>بحث</span>
+            </button>
+            <button type="button" class="tool-btn toggle" id="thinkBtn" title="تفكير أعمق (للنماذج التي تدعمه)" aria-pressed="false">
+              <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0012 3z"/></svg>
+              <span>تفكير</span>
+            </button>
+            <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+          </div>
+          <div class="composer-send">
+            <span class="hint" id="hint">Enter للإرسال · Shift+Enter لسطر جديد</span>
+            <button type="submit" class="send-btn" id="sendBtn" title="إرسال" aria-label="إرسال" disabled>
+              <svg class="i-send" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>
+              <svg class="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+            </button>
+          </div>
+        </div>
+      </form>
+      <p class="disclaimer">النماذج قد تخطئ. تحقق من المعلومات المهمة.</p>
+    </div>
+    <div class="drop-overlay" id="dropOverlay"><div>أفلت الصور هنا</div></div>
+  </main>
+</div>
+
+<!-- ============ Model picker ============ -->
+<dialog class="modal picker" id="picker" aria-label="اختيار النموذج">
+  <div class="modal-card">
+    <div class="picker-head">
+      <label class="search big">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg>
+        <input id="modelSearch" type="search" placeholder="ابحث عن نموذج… (claude، gpt، gemini، llama)" autocomplete="off" dir="auto">
+      </label>
+      <button class="icon-btn" data-close title="إغلاق" aria-label="إغلاق"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="picker-filters" id="pickerFilters" role="tablist">
+      <button class="chip active" data-filter="all">الكل</button>
+      <button class="chip" data-filter="fav">★ المفضلة</button>
+      <button class="chip" data-filter="vision">يدعم الصور</button>
+      <button class="chip" data-filter="reasoning">تفكير</button>
+      <button class="chip" data-filter="free">مجاني</button>
+      <span class="filter-gap"></span>
+      <select id="modelSort" class="sort" aria-label="الترتيب">
+        <option value="provider">حسب الشركة</option>
+        <option value="new">الأحدث</option>
+        <option value="cheap">الأرخص</option>
+        <option value="context">أكبر سياق</option>
+      </select>
+    </div>
+    <div class="picker-list" id="pickerList" role="listbox"></div>
+    <div class="picker-foot">
+      <span id="pickerCount"></span>
+      <span class="picker-keys"><kbd>↑</kbd><kbd>↓</kbd> للتنقل · <kbd>Enter</kbd> للاختيار · السعر لكل مليون token (دخول / خروج)</span>
+    </div>
+  </div>
+</dialog>
+
+<!-- ============ Settings ============ -->
+<dialog class="modal settings" id="settings" aria-label="الإعدادات">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>الإعدادات</h2>
+      <button class="icon-btn" data-close title="إغلاق" aria-label="إغلاق"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <label class="field">
+        <span class="field-label">تعليمات النظام <small>(تُرسل مع كل محادثة)</small></span>
+        <textarea id="systemPrompt" rows="5" dir="auto" placeholder="مثال: أجب دائماً بالدارجة المغربية وباختصار."></textarea>
+      </label>
+      <div class="field">
+        <span class="field-label">درجة الإبداع (temperature) <output id="tempOut">افتراضي</output></span>
+        <div class="range-row">
+          <input type="range" dir="ltr" id="temperature" min="-0.1" max="2" step="0.1" value="-0.1">
+          <button class="link-btn" id="tempReset" type="button">افتراضي</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="field-label">المظهر</span>
+        <div class="segmented" id="themeSeg">
+          <button data-theme="auto">تلقائي</button>
+          <button data-theme="dark">داكن</button>
+          <button data-theme="light">فاتح</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="field-label">الرصيد في OpenRouter</span>
+        <div class="credit-card" id="creditCard">—</div>
+      </div>
+      <div class="field danger">
+        <span class="field-label">منطقة الخطر</span>
+        <button class="danger-btn" id="deleteAll" type="button">حذف كل المحادثات</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- ============ Image viewer ============ -->
+<dialog class="modal viewer" id="viewer"><img id="viewerImg" alt=""></dialog>
+
+<div class="toasts" id="toasts" aria-live="assertive"></div>
+<script src="static/markdown.js"></script>
+<script src="static/app.js"></script>
+</body>
+</html>

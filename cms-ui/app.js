@@ -2135,7 +2135,16 @@
         const body = h('div');
         const draw = () => {
           const j = pick === '*' ? jr : (products.find((x) => x.slug === pick) || jr);
+          const wa = j.whatsapp || {};
           body.replaceChildren(
+            wa.clicks ? h('div', { class: 'wa-stats' },
+              h('p', { class: 'hint', text: '📱 الطلب عبر واتساب:' }),
+              table(['', 'زيارات'], [
+                ['ضغطو على زر واتساب تحت الفورم', wa.wa_form],
+                ['ضغطو على أيقونة واتساب الثابتة', wa.wa_float],
+                ['✅ أكدو وخرجو للواتساب', `${wa.wa_confirm} (${wa.confirm_pct})`],
+                ['↩️ رجعو للصفحة (ما خرجوش)', wa.wa_cancel]
+              ])) : null,
             h('p', { class: 'hint', text: `${j.visits} زيارة · شحال من زيارة وصلات لكل خطوة فالطريق ديال الطلب:` }),
             ...j.path.map((x) => h('div', { class: 'funnel-row' }, h('span', { text: x.label }), h('div', { class: 'funnel-bar' }, bar(x.pct)), h('b', { text: `${x.visits} · ${x.pct}` }))),
             j.stops.length ? h('div', {}, h('p', { class: 'hint', text: '🛑 فين وقفو اللي ما طلبوش (آخر خطوة وصلو ليها):' }),

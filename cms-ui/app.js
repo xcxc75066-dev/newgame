@@ -124,6 +124,7 @@
     lists: { popular: [], more: [] },
     categories: [],
     statsDays: 1,
+    statsProduct: (() => { try { return localStorage.getItem('amani-stats-product') || ''; } catch (_) { return ''; } })(),
     version: '',
     editing: null, // { list, index (null = new), draft }
     dirty: false,
@@ -2011,6 +2012,23 @@
     state.statsDays = Number(chip.dataset.days);
     loadStats();
   }));
+  $('statsProduct').addEventListener('change', (e) => {
+    state.statsProduct = e.target.value;
+    try { localStorage.setItem('amani-stats-product', state.statsProduct); } catch (_) { /* ignore */ }
+    loadStats();
+  });
+
+  // the product list of the picker: products with visits first (most visited first), then the others
+  function fillStatsProducts(rows) {
+    const select = $('statsProduct');
+    const seen = rows.filter((r) => r.views || r.orders).sort((a, b) => (b.unique || 0) - (a.unique || 0));
+    const rest = rows.filter((r) => !(r.views || r.orders));
+    select.replaceChildren(h('option', { value: '', text: 'كاع المنتوجات' }),
+      ...seen.map((r) => h('option', { value: r.slug, text: `${r.product} (${r.unique || 0})` })),
+      ...rest.map((r) => h('option', { value: r.slug, text: r.product })));
+    if (state.statsProduct && !rows.some((r) => r.slug === state.statsProduct)) state.statsProduct = '';
+    select.value = state.statsProduct;
+  }
 
   const pct = (part, whole) => (whole ? `${Math.round((100 * part) / whole)}%` : '—');
   const hourLabel = (hour) => `${String(hour).padStart(2, '0')}:00`;
@@ -2042,7 +2060,9 @@
     const body = $('statsBody');
     body.replaceChildren(h('div', { class: 'spinner' }));
     try {
-      const data = await api(`/stats?days=${state.statsDays}`);
+      const data = await api(`/stats?days=${state.statsDays}${state.statsProduct ? `&product=${encodeURIComponent(state.statsProduct)}` : ''}`);
+      fillStatsProducts(data.products || []);
+      if (state.statsProduct) data.products = (data.products || []).filter((r) => r.slug === state.statsProduct);
       const o = data.overview;
       const f = o.funnel;
       const parts = [];
@@ -2111,6 +2131,7 @@
         let pick = '';
         try { pick = localStorage.getItem('amani-journey-product') || ''; } catch (_) { /* ignore */ }
         if (pick !== '*' && !products.some((x) => x.slug === pick)) pick = products.length ? products[0].slug : '*';
+        if (state.statsProduct) pick = '*'; // already one product (chosen at the top)
         const body = h('div');
         const draw = () => {
           const j = pick === '*' ? jr : (products.find((x) => x.slug === pick) || jr);
@@ -2135,7 +2156,7 @@
         select.value = pick;
         draw();
         parts.push(card('funnel', '🧭 رحلة الزبون خطوة بخطوة (صفحة الإعلان)',
-          h('label', { class: 'journey-pick-row' }, h('span', { text: 'المنتوج:' }), select), body));
+          state.statsProduct ? null : h('label', { class: 'journey-pick-row' }, h('span', { text: 'المنتوج:' }), select), body));
       }
       if (o.cities.length) parts.push(card('city', 'المدن (من الطلبات)', pills(o.cities, (x) => `${x.city}: ${x.orders}`)));
       if (o.variants.length) parts.push(card('ruler', 'الأحجام والخيارات المطلوبة', pills(o.variants, (x) => `${x.option}: ×${x.quantity}`)));

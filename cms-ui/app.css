@@ -496,3 +496,4 @@ input[type=date] { color-scheme: inherit; }
 .journey-steps span + span::before { content: "← "; color: var(--muted); }
 .journey-pick-row { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; font-weight: 700; }
 .journey-pick { flex: 1; min-width: 0; min-height: 42px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); padding: 0 10px; font: inherit; }
+.stats-product { margin: 10px 0 4px; }

@@ -1327,7 +1327,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     return
                 self._send_cms(HTTPStatus.OK, {
                     "ok": True,
-                    "overview": self.server.analytics.overview(start, end),
+                    "overview": self.server.analytics.overview(start, end, (query.get("product") or [""])[0][:160]),
                     "products": rows,
                     "telegram": self.server.analytics.telegram_configured(),
                 })

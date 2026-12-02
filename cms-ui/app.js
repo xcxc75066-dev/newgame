@@ -2122,7 +2122,7 @@
             ...why.texts.map((x) => h('p', { text: `«${x.text}» — ${x.product}` }))) : null));
       }
       const ask = o.assistant;
-      if (ask && ask.questions) {
+      if (ask && (ask.questions || ask.last_error)) {
         const when = (ts) => { try { return new Date(ts * 1000).toLocaleString('fr-MA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } };
         parts.push(card('chat', `💬 شنو كيسولو الزبناء (المساعد) · ${ask.questions} سؤال`,
           table(['', 'العدد'], [
@@ -2131,6 +2131,8 @@
             ['✅ طلبو من بعد ما سولو', ask.ordered],
             ...(ask.failed ? [['⚠️ ما قدرش يجاوب (مشكل فـ OpenRouter)', ask.failed]] : [])
           ]),
+          ask.model ? h('p', { class: 'hint', text: `🤖 الموديل: ${ask.model}` }) : null,
+          ask.last_error ? h('div', { class: 'alert' }, icon('alert'), `آخر خطأ من OpenRouter: ${ask.last_error}`) : null,
           ask.topics.length ? h('div', {}, h('p', { class: 'hint', text: 'على شنو كيسولو:' }),
             pills(ask.topics, (x) => `${x.label}: ${x.count}`)) : null,
           h('p', { class: 'hint', text: '🗨️ آخر الأسئلة والأجوبة:' }),

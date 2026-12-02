@@ -210,14 +210,29 @@ HOW TO ANSWER:
         messages.append({"role": "user", "content": question})
         return messages
 
-    def _call(self, messages: list[dict[str, str]]) -> str:
-        body = json.dumps({"model": self.model(), "messages": messages, "max_tokens": 300, "temperature": 0.4}).encode()
+    last_error = ""  # shown in the CMS when answers fail (e.g. a wrong key or no credits)
+
+    def _call(self, messages: list[dict[str, str]], model: str = "") -> str:
+        model = model or self.model()
+        # thinking models use part of the tokens to think first: leave room for the answer too
+        body = json.dumps({"model": model, "messages": messages, "max_tokens": 1500, "temperature": 0.4,
+                           "reasoning": {"effort": "low", "exclude": True}}).encode()
         request = urllib.request.Request(
             OPENROUTER_URL + "/chat/completions", data=body, method="POST",
             headers={"Authorization": f"Bearer {self.key()}", "Content-Type": "application/json",
                      "X-Title": "Amani Boutique Maroc"})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            data = json.loads(response.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(request, timeout=45) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", "replace")[:300]
+            try:
+                detail = (json.loads(detail).get("error") or {}).get("message") or detail
+            except (ValueError, AttributeError):
+                pass
+            raise ValueError(f"OpenRouter {error.code} ({model}): {detail}") from error
+        if data.get("error"):
+            raise ValueError(f"OpenRouter ({model}): {(data['error'] or {}).get('message') if isinstance(data['error'], dict) else data['error']}")
         text = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
         if isinstance(text, list):  # some models answer in parts
             text = " ".join(str(part.get("text") or "") for part in text if isinstance(part, dict))
@@ -234,12 +249,20 @@ HOW TO ANSWER:
             return {"ok": False, "error": f"وصلت للحد ديال الأسئلة دابا. راسلنا على واتساب {WHATSAPP} ونجاوبوك."}
         history = payload.get("history") if isinstance(payload.get("history"), list) else []
         failed = 0
-        try:
-            answer = self._call(self._messages(product, stock, question, history))
-            if not answer:
-                raise ValueError("empty answer")
-        except (urllib.error.URLError, TimeoutError, ValueError, KeyError, json.JSONDecodeError, OSError) as exc:
-            LOGGER.warning("assistant failed: %s", exc)
+        messages = self._messages(product, stock, question, history)
+        answer = ""
+        for model in dict.fromkeys([self.model(), DEFAULT_MODEL]):  # the chosen model, then Gemini
+            try:
+                answer = self._call(messages, model)
+                if not answer:
+                    raise ValueError(f"empty answer from {model}")
+                ProductAssistant.last_error = ""
+                break
+            except (urllib.error.URLError, TimeoutError, ValueError, KeyError, json.JSONDecodeError, OSError) as exc:
+                LOGGER.warning("assistant failed with %s: %s", model, exc)
+                ProductAssistant.last_error = str(exc)[:300]
+                answer = ""
+        if not answer:
             failed = 1
             answer = f"سمح لينا، ما قدرناش نجاوبو دابا. راسلنا على واتساب {WHATSAPP} ونجاوبوك بسرعة 🙏"
         if record:
@@ -271,6 +294,8 @@ HOW TO ANSWER:
             "questions": len(rows), "visitors": len(askers),
             "ordered": len(sessions & ordered_sessions),
             "failed": sum(r["failed"] for r in rows),
+            "model": self.model() if self.enabled() else "",
+            "last_error": ProductAssistant.last_error,
             "topics": [{"label": TOPIC_LABELS.get(k, k), "count": n} for k, n in topics.most_common()],
             "recent": [{"when": r["ts"], "product": titles.get(r["product"]) or r["product"],
                         "question": r["question"], "answer": r["answer"], "topic": TOPIC_LABELS.get(r["topic"], "")}

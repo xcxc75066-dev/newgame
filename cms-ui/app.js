@@ -2106,19 +2106,36 @@
         const bar = (pctText) => h('span', { style: `width:${parseFloat(pctText) || 0}%` });
         const secs = (n) => (n === null || n === undefined ? '—' : (n >= 60 ? `${Math.floor(n / 60)}د ${n % 60}ث` : `${n}ث`));
         const clock = (iso) => { try { return new Date(iso).toLocaleString('fr-MA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (_) { return iso; } };
-        parts.push(card('funnel', `🧭 رحلة الزبون خطوة بخطوة (صفحة الإعلان) · ${jr.visits} زيارة`,
-          h('p', { class: 'hint', text: 'شحال من زيارة وصلات لكل خطوة فالطريق ديال الطلب:' }),
-          ...jr.path.map((x) => h('div', { class: 'funnel-row' }, h('span', { text: x.label }), h('div', { class: 'funnel-bar' }, bar(x.pct)), h('b', { text: `${x.visits} · ${x.pct}` }))),
-          jr.stops.length ? h('div', {}, h('p', { class: 'hint', text: '🛑 فين وقفو اللي ما طلبوش (آخر خطوة وصلو ليها):' }),
-            table(['آخر خطوة', 'زيارات', '٪'], jr.stops.map((x) => [x.label, x.visits, x.pct]))) : null,
-          h('p', { class: 'hint', text: '📋 كاع الخطوات (والوقت المتوسط من فتح الصفحة):' }),
-          table(['الخطوة', 'زيارات', '٪', 'من بعد'], jr.steps.map((x) => [x.label, x.visits, x.pct, secs(x.seconds)])),
-          h('p', { class: 'hint', text: '👣 آخر الزيارات، وحدة بوحدة:' }),
-          h('div', { class: 'journeys' }, ...jr.recent.map((v) => h('div', { class: `journey${v.ordered ? ' ordered' : ''}` },
-            h('div', { class: 'journey-head' },
-              h('b', { text: v.ordered ? '✅ طلب' : '❌ ما طلبش' }),
-              h('small', { text: `${clock(v.when)} · ${v.source} · ${v.device} · ${v.product}` })),
-            h('div', { class: 'journey-steps' }, ...v.path.map((st) => h('span', { text: `${st.label} ${secs(st.s)}` }))))))));
+        const products = jr.products || [];
+        // one product at a time: the newest ad first (remembered on this device)
+        let pick = '';
+        try { pick = localStorage.getItem('amani-journey-product') || ''; } catch (_) { /* ignore */ }
+        if (pick !== '*' && !products.some((x) => x.slug === pick)) pick = products.length ? products[0].slug : '*';
+        const body = h('div');
+        const draw = () => {
+          const j = pick === '*' ? jr : (products.find((x) => x.slug === pick) || jr);
+          body.replaceChildren(
+            h('p', { class: 'hint', text: `${j.visits} زيارة · شحال من زيارة وصلات لكل خطوة فالطريق ديال الطلب:` }),
+            ...j.path.map((x) => h('div', { class: 'funnel-row' }, h('span', { text: x.label }), h('div', { class: 'funnel-bar' }, bar(x.pct)), h('b', { text: `${x.visits} · ${x.pct}` }))),
+            j.stops.length ? h('div', {}, h('p', { class: 'hint', text: '🛑 فين وقفو اللي ما طلبوش (آخر خطوة وصلو ليها):' }),
+              table(['آخر خطوة', 'زيارات', '٪'], j.stops.map((x) => [x.label, x.visits, x.pct]))) : null,
+            h('p', { class: 'hint', text: '📋 كاع الخطوات (والوقت المتوسط من فتح الصفحة):' }),
+            table(['الخطوة', 'زيارات', '٪', 'من بعد'], j.steps.map((x) => [x.label, x.visits, x.pct, secs(x.seconds)])),
+            h('p', { class: 'hint', text: '👣 آخر الزيارات، وحدة بوحدة:' }),
+            h('div', { class: 'journeys' }, ...j.recent.map((v) => h('div', { class: `journey${v.ordered ? ' ordered' : ''}` },
+              h('div', { class: 'journey-head' },
+                h('b', { text: v.ordered ? '✅ طلب' : '❌ ما طلبش' }),
+                h('small', { text: `${clock(v.when)} · ${v.source} · ${v.device}${pick === '*' ? ` · ${v.product}` : ''}` })),
+              h('div', { class: 'journey-steps' }, ...v.path.map((st) => h('span', { text: `${st.label} ${secs(st.s)}` })))))));
+        };
+        const select = h('select', { class: 'journey-pick', 'aria-label': 'المنتوج',
+          onchange: (e) => { pick = e.target.value; try { localStorage.setItem('amani-journey-product', pick); } catch (_) { /* ignore */ } draw(); } },
+          ...products.map((x) => h('option', { value: x.slug, text: `${x.title} (${x.visits})` })),
+          products.length > 1 ? h('option', { value: '*', text: `كاع المنتوجات (${jr.visits})` }) : null);
+        select.value = pick;
+        draw();
+        parts.push(card('funnel', '🧭 رحلة الزبون خطوة بخطوة (صفحة الإعلان)',
+          h('label', { class: 'journey-pick-row' }, h('span', { text: 'المنتوج:' }), select), body));
       }
       if (o.cities.length) parts.push(card('city', 'المدن (من الطلبات)', pills(o.cities, (x) => `${x.city}: ${x.orders}`)));
       if (o.variants.length) parts.push(card('ruler', 'الأحجام والخيارات المطلوبة', pills(o.variants, (x) => `${x.option}: ×${x.quantity}`)));

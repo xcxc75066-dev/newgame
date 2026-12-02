@@ -2073,13 +2073,13 @@
           .map(([label, value]) => h('div', { class: 'stat' }, h('b', { dir: 'ltr', text: value }), h('span', { text: label })))
       ));
       parts.push(card('funnel', 'القمع: فين كيتوقف الزبون',
-        ...[['زاروا الموقع', f.visitors], ['فتحو منتوج', f.viewers], ['زادو للسلة', f.cart], ['بداو الفورم', f.checkout], ['أكدو الطلب', f.valid_orders]]
+        ...[['زاروا الموقع', f.visitors], ['فتحو منتوج', f.viewers], ['زادو للسلة', f.cart], ['ضغطو فخانة من الفورم', f.checkout], ['أكدو الطلب', f.valid_orders]]
           .map(([label, value]) => {
             const bar = h('span');
             bar.style.width = f.visitors ? `${Math.max(2, (100 * value) / f.visitors)}%` : '0%';
             return h('div', { class: 'funnel-row' }, h('span', { text: label }), h('div', { class: 'funnel-bar' }, bar), h('b', { text: `${value} · ${pct(value, f.visitors)}` }));
           }),
-        f.checkout > f.valid_orders ? h('p', { class: 'hint', text: `${f.checkout - f.valid_orders} بداو الفورم وما كملوش الطلب.` }) : null
+        f.checkout > f.valid_orders ? h('p', { class: 'hint', text: `${f.checkout - f.valid_orders} ضغطو فخانة ديال الفورم (الاسم، الهاتف…) وما كملوش الطلب.` }) : null
       ));
       const products = data.products.filter((r) => r.views || r.orders || r.interest)
         .sort((a, b) => (b.interest || 0) - (a.interest || 0)).slice(0, 20);

@@ -316,7 +316,10 @@
 
     // ---------------- sending the order
     let started = false;
-    form.addEventListener('focusin', () => { if (!started) { started = true; track('checkout_open'); } });
+    // "started the form" = tapped into a field (name, phone, address); a color or the quantity does not count
+    form.addEventListener('focusin', (event) => {
+      if (!started && event.target && event.target.tagName === 'INPUT') { started = true; track('checkout_open'); }
+    });
     name.addEventListener('input', () => step('typed_name'));
     phone.addEventListener('input', () => step('typed_phone'));
     address.addEventListener('input', () => step('typed_address'));

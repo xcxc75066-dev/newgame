@@ -56,6 +56,7 @@ STEPS = {
     "faq": "حل الأسئلة", "whatsapp": "ضغط واتساب", "back": "ضغط رجوع", "left": "خرج من الصفحة",
     "wa_form": "📱 زر واتساب تحت الفورم", "wa_float": "📱 أيقونة واتساب الثابتة",
     "wa_confirm": "📱 أكد وخرج للواتساب", "wa_cancel": "📱 رجع للصفحة (ما خرجش)",
+    "ask": "💬 سول المساعد",
 }
 # the main path, shown as a funnel
 STEP_PATH = ["open", "scroll_25", "photo_2", "scroll_50", "form_seen", "typed_name", "typed_phone", "typed_address", "submit", "order"]

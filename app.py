@@ -58,6 +58,7 @@ import cms_backend  # noqa: E402  (needs APP_DIR on sys.path)
 from analytics import Analytics, shop_now  # noqa: E402
 from cms_backend import CmsError, CmsService  # noqa: E402
 import product_inbox  # noqa: E402
+from assistant import ProductAssistant  # noqa: E402
 from product_inbox import ProductInbox  # noqa: E402
 from ai_writer import AiWriter  # noqa: E402
 from translator import LANGUAGES as SHOP_LANGUAGES, Translator  # noqa: E402
@@ -1129,6 +1130,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                 "gallery": [u for u in product.get("gallery") or [] if isinstance(u, str)],
                 "video": {"src": str(video.get("src") or ""), "poster": str(video.get("poster") or "")} if video and video.get("src") else None,
                 "colors": product.get("colors") or [],
+                "assistant": self.server.assistant.enabled(),
             }
         product_json = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
         page = page_path.read_text(encoding="utf-8").replace("__PRODUCT_JSON__", product_json)
@@ -1325,9 +1327,19 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     self.end_headers()
                     self._write_body(body)
                     return
+                picked = (query.get("product") or [""])[0][:160]
+                overview = self.server.analytics.overview(start, end, picked)
+                titles = {str(p.get("pro-id123") or ""): str(p.get("title") or "")
+                          for p in self.server.analytics.products_reader()}
+                with sqlite3.connect(self.server.config.db_path) as connection:
+                    ordered = {row[0] for row in connection.execute(
+                        "SELECT session_id FROM orders WHERE created_at >= ? AND status <> 'cancelled' AND session_id <> ''",
+                        (start.astimezone(timezone.utc).isoformat(timespec="seconds"),))}
+                overview["assistant"] = self.server.assistant.report(
+                    start.timestamp(), end.timestamp(), picked, titles, ordered)
                 self._send_cms(HTTPStatus.OK, {
                     "ok": True,
-                    "overview": self.server.analytics.overview(start, end, (query.get("product") or [""])[0][:160]),
+                    "overview": overview,
                     "products": rows,
                     "telegram": self.server.analytics.telegram_configured(),
                 })
@@ -1672,6 +1684,28 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             return
+        if path == "/api/assistant":
+            # 💬 a question about one product, answered by AI from its real facts only
+            try:
+                payload = self._read_json()
+            except OrderValidationError:
+                payload = {}
+            assistant = self.server.assistant
+            if not assistant.enabled():
+                self._send_json({"ok": False, "error": "unavailable"}, HTTPStatus.SERVICE_UNAVAILABLE)
+                return
+            slug = str(payload.get("product") or "")[:160]
+            product = self.server.catalog.find(slug)
+            if not product:
+                self._send_json({"ok": False, "error": "unknown product"}, HTTPStatus.NOT_FOUND)
+                return
+            left = self.server.cms.stock.all() or {}
+            stock = left.get(str(product.get("id") or ""))
+            owner = self.server.analytics.is_owner(payload.get("me"))
+            result = assistant.ask(product, stock if isinstance(stock, int) else None, payload,
+                                   self._get_client_ip(), record=not owner)
+            self._send_json(result, HTTPStatus.OK if result.get("ok") else HTTPStatus.TOO_MANY_REQUESTS)
+            return
         if path == "/api/me":
             # The shop opened from the CMS button: this browser is (or is no more) the owner's.
             try:
@@ -1799,6 +1833,7 @@ class AmaniHTTPServer(ThreadingHTTPServer):
         self.ai = AiWriter(self.cms.content)  # "✨ اقترح وصف" (Gemini, key in .env)
         self.inbox.ai = self.ai  # new inbox cards get their name from the photo
         self.translator = Translator(self.cms.content, self.ai)  # shop texts in ar / fr / en
+        self.assistant = ProductAssistant(config.db_path)  # 💬 "ask any question" on the ad page (OpenRouter)
         super().__init__((config.host, config.port), AmaniRequestHandler)
 
 

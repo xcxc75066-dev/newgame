@@ -31,6 +31,15 @@
   .stack img { width: 100%; height: auto; display: block; }
   /* room for each photo before it arrives: the page does not jump, and the form is not "seen" at once */
   .media img:not(.ok) { min-height: 100vw; max-height: 560px; background: #eee; }
+  /* the first photo: whole, never taller than about half the screen, so the price and the
+     order button are on the first screen too (a tall 9:16 ad picture hid them) */
+  .media.hero { background: #fff; }
+  .media.hero img { width: 100%; height: auto; max-height: 52vh; object-fit: contain; }
+  .media.hero img:not(.ok) { min-height: 40vh; }
+  .zoom-hint { position: absolute; bottom: 10px; left: 10px; background: rgba(0,0,0,.55); color: #fff; font-size: .75rem; padding: 5px 9px; border-radius: 999px; pointer-events: none; }
+  /* the bottom button gently pulses once, after 8 s, so it is noticed */
+  @keyframes nudge { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+  .sticky .cta.nudge { animation: nudge .7s ease-in-out 3; }
   .media img { width: 100%; height: auto; }
   .media video { width: 100%; max-height: 78vh; background: #111; }
   .sound { position: absolute; bottom: 12px; left: 12px; border: 0; border-radius: 999px; padding: 8px 12px; background: rgba(0,0,0,.6); color: #fff; font: 700 .85rem Alexandria, sans-serif; }
@@ -226,7 +235,13 @@
       video.addEventListener('timeupdate', () => { if (video.duration && video.currentTime / video.duration > 0.9) step('video_end'); });
       top.push(el('div', { class: 'media' }, video, sound));
     } else if (photos[0]) {
-      top.push(photoBox(photos.shift(), 1));
+      const hero = photoBox(photos.shift(), 1);
+      hero.classList.add('hero');
+      // tap the first photo to see it whole (it is made smaller to keep the price on screen)
+      const heroImg = hero.querySelector('img');
+      hero.append(el('span', { class: 'zoom-hint', text: '🔍 اضغط لتكبير الصورة' }));
+      hero.addEventListener('click', () => { window.open(heroImg.src, '_blank'); });
+      top.push(hero);
     }
     const oldPrice = Number(product.oldPrice) > Number(product.price) ? Number(product.oldPrice) : 0;
     top.push(
@@ -316,7 +331,10 @@
 
     // ---------------- sending the order
     let started = false;
-    form.addEventListener('focusin', () => { if (!started) { started = true; track('checkout_open'); } });
+    // "started the form" = tapped into a field (name, phone, address); a color or the quantity does not count
+    form.addEventListener('focusin', (event) => {
+      if (!started && event.target && event.target.tagName === 'INPUT') { started = true; track('checkout_open'); }
+    });
     name.addEventListener('input', () => step('typed_name'));
     phone.addEventListener('input', () => step('typed_phone'));
     address.addEventListener('input', () => step('typed_address'));
@@ -368,6 +386,7 @@
     // ---------------- the button that stays at the bottom, hidden while the form is on screen
     const sticky = document.getElementById('sticky');
     sticky.hidden = false;
+    setTimeout(() => { if (!ordered) stickyBtn.classList.add('nudge'); }, 8000);
     if ('IntersectionObserver' in window) {
       new IntersectionObserver((entries) => entries.forEach((e) => sticky.classList.toggle('away', e.isIntersecting)), { threshold: 0.15 }).observe(form);
     }

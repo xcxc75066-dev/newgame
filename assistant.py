@@ -6,7 +6,8 @@ kept (without phone numbers) so the owner sees what buyers really want to know.
 
 Settings (.env):
     AMANI_OPENROUTER_KEY=sk-or-...        the OpenRouter key (the same one as the AI chat)
-    AMANI_ASSISTANT_MODEL=...             the OpenRouter model id (e.g. the "Muse" one)
+    AMANI_ASSISTANT_MODEL=...             optional: another OpenRouter model id (default: Gemini Flash,
+                                          which speaks Moroccan Darija well)
 Without a key the assistant is simply not shown.
 """
 from __future__ import annotations
@@ -26,6 +27,7 @@ from typing import Any
 
 LOGGER = logging.getLogger("amani.assistant")
 
+DEFAULT_MODEL = "google/gemini-2.5-flash"
 OPENROUTER_URL = os.getenv("AMANI_OPENROUTER_URL", "https://openrouter.ai/api/v1").rstrip("/")
 MAX_QUESTION = 300
 MAX_HISTORY = 6            # earlier turns sent with a question
@@ -90,10 +92,10 @@ class ProductAssistant:
 
     @staticmethod
     def model() -> str:
-        return os.getenv("AMANI_ASSISTANT_MODEL", "").strip()
+        return os.getenv("AMANI_ASSISTANT_MODEL", "").strip() or DEFAULT_MODEL
 
     def enabled(self) -> bool:
-        return bool(self.key() and self.model())
+        return bool(self.key())
 
     # ------------------------------------------------------------------ limits
     def _allowed(self, *keys: str) -> bool:
@@ -163,7 +165,11 @@ SHOP RULES (always true):
 - To order: fill the short form on this page (name, phone, city and address) and tap "تأكيد الطلب", or order on WhatsApp {WHATSAPP}.
 
 HOW TO ANSWER:
-- Answer in the visitor's language and style: Moroccan Darija if they write Darija, Arabic if Arabic, French if French.
+- Answer in the visitor's language and style:
+  * Moroccan Darija (in Arabic letters) when they write Darija or "Arabizi" (e.g. "bchhal", "wach", "fin").
+    Speak like a friendly Moroccan seller: "واخا"، "إيه"، "بلا ما تخلص حتى توصلك"، "كيوصلك فـ24 حتى 48 ساعة"،
+    "تقدر تطلب من الفورم اللي لتحت". Never answer Darija with formal Arabic or with Egyptian / Gulf words.
+  * Standard Arabic if they write standard Arabic; French if they write French.
 - Short: 1 to 3 sentences. Warm and polite. No lists, no markdown.
 - Use ONLY the facts and rules above. Never invent sizes, ages, materials, dates, discounts or promises.
 - If the answer is not in the facts, say you will confirm it on WhatsApp {WHATSAPP}, and stay positive.

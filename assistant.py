@@ -6,8 +6,9 @@ kept (without phone numbers) so the owner sees what buyers really want to know.
 
 Settings (.env):
     AMANI_OPENROUTER_KEY=sk-or-...        the OpenRouter key (the same one as the AI chat)
-    AMANI_ASSISTANT_MODEL=...             optional: another OpenRouter model id (default: Gemini Flash,
-                                          which speaks Moroccan Darija well)
+    AMANI_ASSISTANT_MODEL=...             optional: a fixed OpenRouter model id. Empty = the newest
+                                          "Muse Ember" model found on OpenRouter (checked once a day),
+                                          or Gemini Flash if none is found
 Without a key the assistant is simply not shown.
 """
 from __future__ import annotations
@@ -27,7 +28,8 @@ from typing import Any
 
 LOGGER = logging.getLogger("amani.assistant")
 
-DEFAULT_MODEL = "google/gemini-2.5-flash"
+DEFAULT_MODEL = "google/gemini-2.5-flash"  # only if no "Muse Ember" model is found
+PREFERRED = ("muse", "ember")              # the owner's choice: the newest model with both words
 OPENROUTER_URL = os.getenv("AMANI_OPENROUTER_URL", "https://openrouter.ai/api/v1").rstrip("/")
 MAX_QUESTION = 300
 MAX_HISTORY = 6            # earlier turns sent with a question
@@ -92,7 +94,31 @@ class ProductAssistant:
 
     @staticmethod
     def model() -> str:
-        return os.getenv("AMANI_ASSISTANT_MODEL", "").strip() or DEFAULT_MODEL
+        return os.getenv("AMANI_ASSISTANT_MODEL", "").strip() or ProductAssistant._newest_preferred() or DEFAULT_MODEL
+
+    _found: tuple[float, str] = (0.0, "")
+
+    @staticmethod
+    def _newest_preferred() -> str:
+        """The newest OpenRouter model whose id or name has "muse" and "ember" (checked once a day)."""
+        checked, found = ProductAssistant._found
+        if time.time() - checked < 86400:
+            return found
+        found = ""
+        try:
+            request = urllib.request.Request(OPENROUTER_URL + "/models", headers={"Accept": "application/json"})
+            with urllib.request.urlopen(request, timeout=15) as response:
+                models = json.loads(response.read().decode("utf-8")).get("data") or []
+            matches = [m for m in models if isinstance(m, dict)
+                       and all(word in f"{m.get('id', '')} {m.get('name', '')}".lower() for word in PREFERRED)]
+            if matches:
+                found = str(max(matches, key=lambda m: (m.get("created") or 0, str(m.get("id")))).get("id") or "")
+                LOGGER.info("assistant model: %s", found)
+            ProductAssistant._found = (time.time(), found)
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            LOGGER.warning("could not list OpenRouter models: %s", exc)
+            ProductAssistant._found = (time.time() - 86400 + 600, "")  # try again in 10 minutes
+        return found
 
     def enabled(self) -> bool:
         return bool(self.key())

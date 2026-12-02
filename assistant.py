@@ -81,6 +81,11 @@ class ProductAssistant:
                 CREATE INDEX IF NOT EXISTS idx_assistant_ts ON assistant_questions(ts);
                 """
             )
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(assistant_questions)")}
+            if "model" not in columns:  # which AI model answered (added later)
+                connection.execute("ALTER TABLE assistant_questions ADD COLUMN model TEXT NOT NULL DEFAULT ''")
+            if "owner" not in columns:  # asked from the owner's own device (shown, never counted)
+                connection.execute("ALTER TABLE assistant_questions ADD COLUMN owner INTEGER NOT NULL DEFAULT 0")
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database_path, timeout=15)
@@ -250,13 +255,14 @@ HOW TO ANSWER:
         history = payload.get("history") if isinstance(payload.get("history"), list) else []
         failed = 0
         messages = self._messages(product, stock, question, history)
-        answer = ""
+        answer, answered_by = "", ""
         for model in dict.fromkeys([self.model(), DEFAULT_MODEL]):  # the chosen model, then Gemini
             try:
                 answer = self._call(messages, model)
                 if not answer:
                     raise ValueError(f"empty answer from {model}")
                 ProductAssistant.last_error = ""
+                answered_by = model
                 LOGGER.info("assistant answered with %s", model)
                 break
             except (urllib.error.URLError, TimeoutError, ValueError, KeyError, json.JSONDecodeError, OSError) as exc:
@@ -266,20 +272,57 @@ HOW TO ANSWER:
         if not answer:
             failed = 1
             answer = f"سمح لينا، ما قدرناش نجاوبو دابا. راسلنا على واتساب {WHATSAPP} ونجاوبوك بسرعة 🙏"
-        if record:
-            safe_question = PHONE.sub("[رقم]", question)
-            with self._connect() as connection:
-                connection.execute(
-                    "INSERT INTO assistant_questions (ts, product, visitor, session, question, answer, topic, failed)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (time.time(), str(product.get("pro-id123") or ""), visitor, str(payload.get("s") or "")[:64],
-                     safe_question, answer, topic_of(question), failed))
+        safe_question = PHONE.sub("[رقم]", question)
+        with self._connect() as connection:  # the owner's own questions are kept too, marked, never counted
+            connection.execute(
+                "INSERT INTO assistant_questions (ts, product, visitor, session, question, answer, topic, failed, model, owner)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (time.time(), str(product.get("pro-id123") or ""), visitor, str(payload.get("s") or "")[:64],
+                 safe_question, answer, topic_of(question), failed, answered_by, 0 if record else 1))
         return {"ok": True, "answer": answer}
+
+    # ------------------------------------------------------------------ conversations (CMS)
+    def conversations(self, titles: dict[str, str], limit: int = 200) -> list[dict[str, Any]]:
+        """One row per conversation (a visit's questions about one product), newest first."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT session, visitor, product, MIN(ts) AS started, MAX(ts) AS last, COUNT(*) AS n,"
+                " MAX(owner) AS owner, SUM(failed) AS failed,"
+                " (SELECT question FROM assistant_questions q2 WHERE q2.session = q.session AND q2.product = q.product"
+                "  ORDER BY ts LIMIT 1) AS first_question"
+                " FROM assistant_questions q GROUP BY session, product ORDER BY last DESC LIMIT ?", (limit,)).fetchall()
+        return [{
+            "id": f"{row['session']}|{row['product']}",
+            "name": self._name(row["visitor"], row["session"]),
+            "product": titles.get(row["product"]) or row["product"],
+            "started": row["started"], "last": row["last"], "count": row["n"],
+            "first_question": row["first_question"] or "", "owner": bool(row["owner"]), "failed": row["failed"] or 0,
+        } for row in rows]
+
+    @staticmethod
+    def _name(visitor: str, session: str) -> str:
+        """A default name: the last 4 letters of the anonymous visitor id."""
+        return "زبون #" + ((visitor or session or "0000").replace("-", "")[-4:].upper())
+
+    def conversation(self, conversation_id: str, titles: dict[str, str]) -> dict[str, Any] | None:
+        session, _, product = str(conversation_id or "").partition("|")
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM assistant_questions WHERE session = ? AND product = ? ORDER BY ts", (session, product)).fetchall()
+        if not rows:
+            return None
+        return {
+            "name": self._name(rows[0]["visitor"], rows[0]["session"]),
+            "product": titles.get(product) or product, "owner": bool(rows[0]["owner"]),
+            "messages": [{"ts": r["ts"], "question": r["question"], "answer": r["answer"],
+                          "model": r["model"], "failed": bool(r["failed"]),
+                          "topic": TOPIC_LABELS.get(r["topic"], "")} for r in rows],
+        }
 
     def report(self, t0: float, t1: float, product: str = "", titles: dict[str, str] | None = None,
                ordered_sessions: set[str] | None = None) -> dict[str, Any]:
         """What buyers asked: by topic, product by product, and the last questions with the answers."""
-        sql = "SELECT * FROM assistant_questions WHERE ts >= ? AND ts < ?"
+        sql = "SELECT * FROM assistant_questions WHERE ts >= ? AND ts < ? AND owner = 0"
         args: list[Any] = [t0, t1]
         if product:
             sql += " AND product = ?"

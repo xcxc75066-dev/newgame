@@ -498,3 +498,17 @@ input[type=date] { color-scheme: inherit; }
 .journey-pick { flex: 1; min-width: 0; min-height: 42px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); padding: 0 10px; font: inherit; }
 .stats-product { margin: 10px 0 4px; }
 .ask-answer { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+
+/* 💬 customers' chats */
+.chat-list { display: flex; flex-direction: column; gap: 8px; }
+.chat-row { display: flex; flex-direction: column; gap: 4px; text-align: start; width: 100%; padding: 12px; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.chat-row-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.chat-row-head small, .chat-row-meta { color: var(--muted); font-size: 12px; }
+.chat-row-q { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-thread { display: flex; flex-direction: column; gap: 10px; }
+.bubble { max-width: 88%; padding: 10px 12px; border-radius: 16px; }
+.bubble p { margin: 0 0 4px; line-height: 1.7; white-space: pre-line; }
+.bubble small { color: var(--muted); font-size: 11px; }
+.bubble.q { align-self: flex-start; background: var(--primary-soft); border-bottom-right-radius: 4px; }
+.bubble.a { align-self: flex-end; background: var(--surface); border: 1px solid var(--line-strong); border-bottom-left-radius: 4px; }
+.bubble.a.failed { border-color: var(--danger); }

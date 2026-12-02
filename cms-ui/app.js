@@ -314,10 +314,10 @@
   $('shopLink').querySelector('small').textContent = shopBase().replace(/^https?:\/\//, '');
 
   // ---------------------------------------------------------------- navigation
-  const VIEWS = ['home', 'orders', 'products', 'stats', 'more', 'categories', 'history', 'inbox', 'banners', 'types'];
+  const VIEWS = ['home', 'orders', 'products', 'stats', 'more', 'categories', 'history', 'inbox', 'banners', 'types', 'chats'];
   function switchTab(name) {
     state.tab = name;
-    const navName = ['categories', 'history', 'banners', 'types'].includes(name) ? 'more' : name === 'inbox' ? 'products' : name;
+    const navName = ['categories', 'history', 'banners', 'types', 'chats'].includes(name) ? 'more' : name === 'inbox' ? 'products' : name;
     document.querySelectorAll('#navTabs button[data-tab]').forEach((button) => {
       const active = button.dataset.tab === navName;
       button.classList.toggle('active', active);
@@ -334,7 +334,62 @@
     if (name === 'inbox') loadInbox();
     if (name === 'banners') loadBanners();
     if (name === 'types') renderTypesTab();
+    if (name === 'chats') loadChats();
   }
+
+  // ---------------------------------------------------------- 💬 customers' chats with the assistant
+  let openChatId = '';
+  const chatWhen = (ts) => {
+    try {
+      const d = new Date(ts * 1000);
+      return `${d.toLocaleDateString('fr-MA', { day: '2-digit', month: '2-digit', year: 'numeric' })} · ${d.toLocaleTimeString('fr-MA', { hour: '2-digit', minute: '2-digit' })}`;
+    } catch (_) { return ''; }
+  };
+  async function loadChats() {
+    openChatId = '';
+    $('chatsTitle').textContent = '💬 محادثات الزبائن مع Chat';
+    const body = $('chatsBody');
+    body.replaceChildren(h('div', { class: 'spinner' }));
+    try {
+      const data = await api('/assistant/conversations');
+      if (!data.conversations.length) {
+        body.replaceChildren(h('p', { class: 'hint', text: 'باقي حتى زبون ما هضر مع المساعد. غادي يبانو هنا ملي يسولو فصفحة المنتوج.' }));
+        return;
+      }
+      body.replaceChildren(h('p', { class: 'hint', text: `${data.conversations.length} محادثة · ضغط على وحدة باش تشوفها كاملة` }),
+        h('div', { class: 'chat-list' }, ...data.conversations.map((c) => h('button', {
+          type: 'button', class: 'chat-row', onclick: () => openChat(c.id)
+        },
+          h('div', { class: 'chat-row-head' },
+            h('b', { text: c.name + (c.owner ? ' · 📵 جهازك' : '') }),
+            h('small', { text: chatWhen(c.last) })),
+          h('span', { class: 'chat-row-q', text: `«${c.first_question}»` }),
+          h('small', { class: 'chat-row-meta', text: `${c.product} · ${c.count} ${c.count > 1 ? 'أسئلة' : 'سؤال'}${c.failed ? ` · ⚠️ ${c.failed} بلا جواب` : ''}` })))));
+    } catch (error) {
+      body.replaceChildren(h('p', { class: 'hint', text: error.message }));
+    }
+  }
+  async function openChat(id) {
+    openChatId = id;
+    const body = $('chatsBody');
+    body.replaceChildren(h('div', { class: 'spinner' }));
+    window.scrollTo({ top: 0 });
+    try {
+      const c = await api(`/assistant/conversations?id=${encodeURIComponent(id)}`);
+      $('chatsTitle').textContent = c.name + (c.owner ? ' · 📵 جهازك' : '');
+      body.replaceChildren(
+        h('p', { class: 'hint', text: `🛍 ${c.product}` }),
+        h('div', { class: 'chat-thread' }, ...c.messages.flatMap((m) => [
+          h('div', { class: 'bubble q' }, h('p', { text: m.question }), h('small', { text: `${chatWhen(m.ts)} · ${m.topic}` })),
+          h('div', { class: `bubble a${m.failed ? ' failed' : ''}` }, h('p', { text: m.answer }),
+            h('small', { text: m.failed ? '⚠️ حتى نموذج ما جاوب' : `🤖 ${m.model || 'غير معروف (قبل التحديث)'}` }))
+        ])));
+    } catch (error) {
+      body.replaceChildren(h('p', { class: 'hint', text: error.message }));
+    }
+  }
+  $('chatsBack').addEventListener('click', () => (openChatId ? loadChats() : switchTab('more')));
+  $('chatsRefresh').addEventListener('click', () => (openChatId ? openChat(openChatId) : loadChats()));
   document.querySelectorAll('#navTabs button[data-tab]').forEach((button) => {
     button.addEventListener('click', () => switchTab(button.dataset.tab));
   });

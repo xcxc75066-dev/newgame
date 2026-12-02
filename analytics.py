@@ -550,12 +550,13 @@ class Analytics:
             ])
         return "﻿".encode("utf-8") + out.getvalue().encode("utf-8")  # BOM: Excel reads Arabic
 
-    def _journey(self, connection: sqlite3.Connection, t0: float, t1: float) -> dict[str, Any]:
+    def _journey(self, connection: sqlite3.Connection, t0: float, t1: float, product: str = "") -> dict[str, Any]:
         """🧭 The ad page, step by step: how many reached each step, after how long, where they
         stopped, and the last visits one by one."""
         rows = connection.execute(
-            "SELECT session, product, value, num, ts, device FROM events WHERE type = 'step' AND ts >= ? AND ts < ? ORDER BY ts",
-            (t0, t1)).fetchall()
+            "SELECT session, product, value, num, ts, device FROM events WHERE type = 'step' AND ts >= ? AND ts < ?"
+            + (" AND product = ?" if product else "") + " ORDER BY ts",
+            (t0, t1, *([product] if product else []))).fetchall()
         if not rows:
             return {"visits": 0}
         sources = {r["session"]: r["source"] for r in connection.execute(
@@ -607,11 +608,12 @@ class Analytics:
             } for v in sorted(opened, key=lambda v: -v["start"])[:25]],
         }
 
-    def _survey(self, connection: sqlite3.Connection, t0: float, t1: float) -> dict[str, Any]:
+    def _survey(self, connection: sqlite3.Connection, t0: float, t1: float, product: str = "") -> dict[str, Any]:
         """🤔 "What stopped you?": who saw the question, answered, closed it (✕) or did nothing."""
         rows = connection.execute(
-            "SELECT visitor, product, type, value FROM events WHERE type LIKE 'survey_%' AND ts >= ? AND ts < ? ORDER BY ts",
-            (t0, t1)).fetchall()
+            "SELECT visitor, product, type, value FROM events WHERE type LIKE 'survey_%' AND ts >= ? AND ts < ?"
+            + (" AND product = ?" if product else "") + " ORDER BY ts",
+            (t0, t1, *([product] if product else []))).fetchall()
         shown, answered, closed = set(), set(), set()
         answers, prices = Counter(), Counter()
         per_product: dict[str, dict[str, Any]] = {}
@@ -650,15 +652,33 @@ class Analytics:
                 key=lambda r: -r["shown"])[:10],
         }
 
-    def overview(self, start: datetime, end: datetime) -> dict[str, Any]:
-        """Everything the daily report and the CMS statistics tab show."""
+    def overview(self, start: datetime, end: datetime, product: str = "") -> dict[str, Any]:
+        """Everything the daily report and the CMS statistics tab show.
+        With `product` (its pro-id123): only the visits that opened that product, and only the
+        orders that contain it, so two ads are never mixed."""
         t0, t1 = start.timestamp(), end.timestamp()
+        product = str(product or "").strip()
         with self._connect() as connection:
+            scope = ""  # added to every events query
+            product_ids: set[str] = set()
+            if product:
+                product_ids = {product}
+                for item in self.products_reader():
+                    if str(item.get("pro-id123") or "") == product and item.get("id"):
+                        product_ids.add(str(item.get("id")))
+                connection.execute("CREATE TEMP TABLE IF NOT EXISTS picked (session TEXT PRIMARY KEY)")
+                connection.execute("DELETE FROM picked")
+                connection.execute(
+                    "INSERT OR IGNORE INTO picked SELECT DISTINCT session FROM events"
+                    " WHERE product = ? AND type IN ('product_view', 'step') AND ts >= ? AND ts < ?", (product, t0, t1))
+                scope = " AND session IN (SELECT session FROM picked)"
+
             def distinct(kind: str | None = None) -> int:
                 if kind:
-                    sql = "SELECT COUNT(DISTINCT visitor) FROM events WHERE type = ? AND ts >= ? AND ts < ?"
-                    return connection.execute(sql, (kind, t0, t1)).fetchone()[0]
-                sql = "SELECT COUNT(DISTINCT visitor) FROM events WHERE ts >= ? AND ts < ?"
+                    extra = " AND product = ?" if (product and kind in PRODUCT_EVENTS) else ""
+                    sql = f"SELECT COUNT(DISTINCT visitor) FROM events WHERE type = ? AND ts >= ? AND ts < ?{scope}{extra}"
+                    return connection.execute(sql, (kind, t0, t1, *([product] if extra else []))).fetchone()[0]
+                sql = f"SELECT COUNT(DISTINCT visitor) FROM events WHERE ts >= ? AND ts < ?{scope}"
                 return connection.execute(sql, (t0, t1)).fetchone()[0]
 
             visitors = distinct()
@@ -679,21 +699,21 @@ class Analytics:
             campaign_visitors = Counter()
             for row in connection.execute(
                 "SELECT source, campaign, COUNT(DISTINCT visitor) AS n FROM events"
-                " WHERE type = 'visit' AND ts >= ? AND ts < ? GROUP BY source, campaign", (t0, t1)):
+                f" WHERE type = 'visit' AND ts >= ? AND ts < ?{scope} GROUP BY source, campaign", (t0, t1)):
                 source_visitors[row["source"] or "direct"] += row["n"]
                 if row["campaign"]:
                     campaign_visitors[row["campaign"]] += row["n"]
             devices = Counter({
                 row["device"] or "mobile": row["n"] for row in connection.execute(
-                    "SELECT device, COUNT(DISTINCT visitor) AS n FROM events WHERE ts >= ? AND ts < ? AND device <> ''"
+                    f"SELECT device, COUNT(DISTINCT visitor) AS n FROM events WHERE ts >= ? AND ts < ? AND device <> ''{scope}"
                     " GROUP BY device", (t0, t1))
             })
             # 🌐 the language window on the first visit: who chose a language, who left before
             shown = {row[0] for row in connection.execute(
-                "SELECT DISTINCT visitor FROM events WHERE type = 'lang_shown' AND ts >= ? AND ts < ?", (t0, t1))}
+                f"SELECT DISTINCT visitor FROM events WHERE type = 'lang_shown' AND ts >= ? AND ts < ?{scope}", (t0, t1))}
             chosen: dict[str, str] = {}
             for row in connection.execute(
-                    "SELECT visitor, value FROM events WHERE type = 'lang_chosen' AND ts >= ? AND ts < ? ORDER BY ts",
+                    f"SELECT visitor, value FROM events WHERE type = 'lang_chosen' AND ts >= ? AND ts < ?{scope} ORDER BY ts",
                     (t0, t1)):
                 if row["visitor"] in shown:
                     chosen[row["visitor"]] = row["value"]
@@ -702,21 +722,26 @@ class Analytics:
                 "left_pct": _pct(len(shown) - len(chosen), len(shown)),
                 "by_language": dict(Counter(chosen.values())),
             }
-            survey = self._survey(connection, t0, t1)
-            journey = self._journey(connection, t0, t1)
+            survey = self._survey(connection, t0, t1, product)
+            journey = self._journey(connection, t0, t1, product)
             searches = Counter()
             empty_searches = Counter()
             for row in connection.execute(
-                "SELECT value, num FROM events WHERE type = 'search' AND ts >= ? AND ts < ?", (t0, t1)):
+                f"SELECT value, num FROM events WHERE type = 'search' AND ts >= ? AND ts < ?{scope}", (t0, t1)):
                 searches[row["value"]] += 1
                 if row["num"] == 0:
                     empty_searches[row["value"]] += 1
             visit_hours = Counter(
                 datetime.fromtimestamp(row["ts"], SHOP_TZ).hour for row in connection.execute(
-                    "SELECT ts FROM events WHERE type = 'visit' AND ts >= ? AND ts < ?", (t0, t1))
+                    f"SELECT ts FROM events WHERE type = 'visit' AND ts >= ? AND ts < ?{scope}", (t0, t1))
             )
 
             orders = self._orders(connection, start, end)
+            if product_ids:
+                marks = ",".join("?" for _ in product_ids)
+                with_product = {row[0] for row in connection.execute(
+                    f"SELECT DISTINCT order_id FROM order_items WHERE product_id IN ({marks})", list(product_ids))}
+                orders = [o for o in orders if o["order_id"] in with_product]
             order_ids = [o["order_id"] for o in orders]
             items = []
             if order_ids:
@@ -724,6 +749,8 @@ class Analytics:
                 items = connection.execute(
                     f"SELECT * FROM order_items WHERE order_id IN ({marks})", order_ids
                 ).fetchall()
+                if product_ids:
+                    items = [i for i in items if i["product_id"] in product_ids]
             history_phones = Counter(
                 _phone_key(row["customer_phone"]) for row in connection.execute(
                     "SELECT customer_phone FROM orders WHERE created_at < ?", (_iso_utc(start),))

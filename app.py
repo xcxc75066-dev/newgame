@@ -1269,6 +1269,19 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                 orders = self.server.store.delete_all_orders()
                 self._send_cms(HTTPStatus.OK, {"ok": True, "removed": removed, "orders": orders})
                 return
+            if path == "/api/cms/assistant/conversations" and method == "GET":
+                titles = {str(p.get("pro-id123") or ""): str(p.get("title") or "")
+                          for p in self.server.analytics.products_reader()}
+                conversation_id = (query.get("id") or [""])[0][:300]
+                if conversation_id:
+                    found = self.server.assistant.conversation(conversation_id, titles)
+                    if not found:
+                        self._send_cms(HTTPStatus.NOT_FOUND, {"ok": False, "message": "المحادثة ما كايناش."})
+                        return
+                    self._send_cms(HTTPStatus.OK, {"ok": True, **found})
+                    return
+                self._send_cms(HTTPStatus.OK, {"ok": True, "conversations": self.server.assistant.conversations(titles)})
+                return
             if path == "/api/cms/me" and method == "POST":
                 # "📵 ما تحسبش هاد الجهاز": a one-time code for a shop link (/?me=<code>)
                 on = bool(self._read_json().get("on", True))

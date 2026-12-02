@@ -1,0 +1,246 @@
+"""💬 The product assistant on the ad page: "Ask any question about this product".
+
+The visitor asks; an AI model on OpenRouter answers from the product's real facts only
+(title, description, price, options, stock, delivery and payment rules). Every question is
+kept (without phone numbers) so the owner sees what buyers really want to know.
+
+Settings (.env):
+    AMANI_OPENROUTER_KEY=sk-or-...        the OpenRouter key (the same one as the AI chat)
+    AMANI_ASSISTANT_MODEL=...             the OpenRouter model id (e.g. the "Muse" one)
+Without a key the assistant is simply not shown.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any
+
+LOGGER = logging.getLogger("amani.assistant")
+
+OPENROUTER_URL = os.getenv("AMANI_OPENROUTER_URL", "https://openrouter.ai/api/v1").rstrip("/")
+MAX_QUESTION = 300
+MAX_HISTORY = 6            # earlier turns sent with a question
+PER_VISITOR_PER_HOUR = 15  # questions
+PER_IP_PER_HOUR = 40
+WHATSAPP = "+212 754-708678"
+
+# What the question is about (simple words, free, no AI needed)
+TOPICS = [  # checked in this order: the first match wins
+    ("delivery", "🚚 التوصيل", r"توصيل|يوصل|توصل|كيوصل|livraison|delivery|مدينة|مدن|شحن|كيجي|يجي"),
+    ("trust", "🛡️ الثقة / الجودة", r"حقيقي|نصب|مضمون|ضمان|جودة|qualité|quality|ثقة|صحيح|أصلي|اصلي|تقليد|نرجع|إرجاع|ارجاع|retour|نشوف|قبل ما|نتأكد"),
+    ("size", "📏 المقاس / العمر", r"مقاس|قياس|عمر|سنين|سنوات|سنة|عام|حجم|كبير|صغير|taille|size|âge|age|cm|سم"),
+    ("color", "🎨 الألوان", r"لون|لوان|ألوان|اسود|أسود|ازرق|أزرق|بيج|ابيض|أبيض|couleur|color"),
+    ("price", "💰 الثمن / التخفيض", r"ثمن|تمن|بشحال|سعر|prix|price|غالي|رخيص|تخفيض|promo|درهم|dh"),
+    ("payment", "💵 الدفع", r"دفع|نخلص|خلص|الخلاص|paiement|payer|cash|كاش|بطاقة"),
+    ("stock", "📦 الكمية / الستوك", r"باقي|متوفر|كاين|stock|disponible|سالا|نفد"),
+]
+TOPIC_LABELS = {key: label for key, label, _ in TOPICS} | {"other": "❓ أسئلة أخرى"}
+PHONE = re.compile(r"(?:\+?\d[\d .\-]{7,}\d)")
+
+
+def topic_of(question: str) -> str:
+    text = question.lower()
+    for key, _, pattern in TOPICS:
+        if re.search(pattern, text):
+            return key
+    return "other"
+
+
+class ProductAssistant:
+    def __init__(self, database_path: Path) -> None:
+        self.database_path = Path(database_path)
+        self._lock = threading.Lock()
+        self._hits: dict[str, list[float]] = defaultdict(list)
+        with self._connect() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS assistant_questions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    product TEXT NOT NULL DEFAULT '',
+                    visitor TEXT NOT NULL DEFAULT '',
+                    session TEXT NOT NULL DEFAULT '',
+                    question TEXT NOT NULL,
+                    answer TEXT NOT NULL DEFAULT '',
+                    topic TEXT NOT NULL DEFAULT 'other',
+                    failed INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_assistant_ts ON assistant_questions(ts);
+                """
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path, timeout=15)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    # ------------------------------------------------------------------ settings
+    @staticmethod
+    def key() -> str:
+        return os.getenv("AMANI_OPENROUTER_KEY", "").strip()
+
+    @staticmethod
+    def model() -> str:
+        return os.getenv("AMANI_ASSISTANT_MODEL", "").strip()
+
+    def enabled(self) -> bool:
+        return bool(self.key() and self.model())
+
+    # ------------------------------------------------------------------ limits
+    def _allowed(self, *keys: str) -> bool:
+        now = time.time()
+        limits = (PER_VISITOR_PER_HOUR, PER_IP_PER_HOUR)
+        with self._lock:
+            for key, limit in zip(keys, limits):
+                if not key:
+                    continue
+                recent = [t for t in self._hits[key] if now - t < 3600]
+                self._hits[key] = recent
+                if len(recent) >= limit:
+                    return False
+            for key in keys:
+                if key:
+                    self._hits[key].append(now)
+            if len(self._hits) > 20_000:
+                self._hits.clear()
+        return True
+
+    # ------------------------------------------------------------------ the prompt
+    @staticmethod
+    def _facts(product: dict[str, Any], stock: int | None) -> str:
+        lines = [f"Product: {product.get('title') or ''}"]
+        try:
+            price = float(product.get("price") or 0)
+            lines.append(f"Price: {price:g} DH (Moroccan dirhams), delivery included")
+            old = float(product.get("oldPrice") or 0)
+            if old > price:
+                lines.append(f"Old price (crossed out): {old:g} DH")
+        except (TypeError, ValueError):
+            pass
+        description = " ".join(str(product.get("description") or "").split())[:1500]
+        if description:
+            lines.append(f"Description: {description}")
+        for group in product.get("colors") or []:
+            if not isinstance(group, dict):
+                continue
+            options = []
+            for option in group.get("options") or []:
+                if not isinstance(option, dict):
+                    continue
+                text = str(option.get("name") or "")
+                if option.get("priceAdd"):
+                    text += f" (+{option.get('priceAdd')} DH)"
+                if option.get("soldOut"):
+                    text += " (sold out)"
+                options.append(text)
+            if options:
+                lines.append(f"Choice '{group.get('name')}': " + ", ".join(options))
+        if isinstance(stock, int):
+            lines.append(f"Units left in stock: {stock}" if stock > 0 else "Out of stock right now")
+        return "\n".join(lines)
+
+    def _messages(self, product: dict[str, Any], stock: int | None, question: str, history: list) -> list[dict[str, str]]:
+        system = f"""You are the friendly shop assistant of "Amani Boutique Maroc", a Moroccan online shop.
+You answer a visitor's questions about ONE product, on its order page.
+
+FACTS (the only things you know about the product):
+{self._facts(product, stock)}
+
+SHOP RULES (always true):
+- Free delivery to every city in Morocco, usually within 24 to 48 hours.
+- Cash on delivery: the customer pays only when the order arrives, and can check the product with the courier before paying.
+- 15-day warranty against manufacturing defects. Returns within 7 days if unused and in its packaging.
+- We call the customer to confirm the order before sending it.
+- To order: fill the short form on this page (name, phone, city and address) and tap "تأكيد الطلب", or order on WhatsApp {WHATSAPP}.
+
+HOW TO ANSWER:
+- Answer in the visitor's language and style: Moroccan Darija if they write Darija, Arabic if Arabic, French if French.
+- Short: 1 to 3 sentences. Warm and polite. No lists, no markdown.
+- Use ONLY the facts and rules above. Never invent sizes, ages, materials, dates, discounts or promises.
+- If the answer is not in the facts, say you will confirm it on WhatsApp {WHATSAPP}, and stay positive.
+- When it fits, gently invite them to order with the form on this page.
+- Only talk about this product and ordering. Politely decline anything else."""
+        messages = [{"role": "system", "content": system}]
+        for turn in history[-MAX_HISTORY:]:
+            if isinstance(turn, dict) and turn.get("role") in {"user", "assistant"}:
+                text = " ".join(str(turn.get("content") or "").split())[:MAX_QUESTION * 2]
+                if text:
+                    messages.append({"role": turn["role"], "content": text})
+        messages.append({"role": "user", "content": question})
+        return messages
+
+    def _call(self, messages: list[dict[str, str]]) -> str:
+        body = json.dumps({"model": self.model(), "messages": messages, "max_tokens": 300, "temperature": 0.4}).encode()
+        request = urllib.request.Request(
+            OPENROUTER_URL + "/chat/completions", data=body, method="POST",
+            headers={"Authorization": f"Bearer {self.key()}", "Content-Type": "application/json",
+                     "X-Title": "Amani Boutique Maroc"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        text = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        if isinstance(text, list):  # some models answer in parts
+            text = " ".join(str(part.get("text") or "") for part in text if isinstance(part, dict))
+        return re.sub(r"[*_#`]+", "", str(text)).strip()[:1200]
+
+    # ------------------------------------------------------------------ public
+    def ask(self, product: dict[str, Any], stock: int | None, payload: dict[str, Any], client_ip: str,
+            record: bool = True) -> dict[str, Any]:
+        question = " ".join(str(payload.get("question") or "").split())[:MAX_QUESTION]
+        if len(question) < 2:
+            return {"ok": False, "error": "اكتب سؤالك من فضلك."}
+        visitor = str(payload.get("v") or "")[:64]
+        if not self._allowed(f"v:{visitor}" if visitor else "", f"ip:{client_ip}"):
+            return {"ok": False, "error": f"وصلت للحد ديال الأسئلة دابا. راسلنا على واتساب {WHATSAPP} ونجاوبوك."}
+        history = payload.get("history") if isinstance(payload.get("history"), list) else []
+        failed = 0
+        try:
+            answer = self._call(self._messages(product, stock, question, history))
+            if not answer:
+                raise ValueError("empty answer")
+        except (urllib.error.URLError, TimeoutError, ValueError, KeyError, json.JSONDecodeError, OSError) as exc:
+            LOGGER.warning("assistant failed: %s", exc)
+            failed = 1
+            answer = f"سمح لينا، ما قدرناش نجاوبو دابا. راسلنا على واتساب {WHATSAPP} ونجاوبوك بسرعة 🙏"
+        if record:
+            safe_question = PHONE.sub("[رقم]", question)
+            with self._connect() as connection:
+                connection.execute(
+                    "INSERT INTO assistant_questions (ts, product, visitor, session, question, answer, topic, failed)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (time.time(), str(product.get("pro-id123") or ""), visitor, str(payload.get("s") or "")[:64],
+                     safe_question, answer, topic_of(question), failed))
+        return {"ok": True, "answer": answer}
+
+    def report(self, t0: float, t1: float, product: str = "", titles: dict[str, str] | None = None,
+               ordered_sessions: set[str] | None = None) -> dict[str, Any]:
+        """What buyers asked: by topic, product by product, and the last questions with the answers."""
+        sql = "SELECT * FROM assistant_questions WHERE ts >= ? AND ts < ?"
+        args: list[Any] = [t0, t1]
+        if product:
+            sql += " AND product = ?"
+            args.append(product)
+        with self._connect() as connection:
+            rows = connection.execute(sql + " ORDER BY ts DESC", args).fetchall()
+        titles = titles or {}
+        ordered_sessions = ordered_sessions or set()
+        topics = Counter(r["topic"] for r in rows)
+        askers = {r["visitor"] or r["session"] for r in rows}
+        sessions = {r["session"] for r in rows if r["session"]}
+        return {
+            "questions": len(rows), "visitors": len(askers),
+            "ordered": len(sessions & ordered_sessions),
+            "failed": sum(r["failed"] for r in rows),
+            "topics": [{"label": TOPIC_LABELS.get(k, k), "count": n} for k, n in topics.most_common()],
+            "recent": [{"when": r["ts"], "product": titles.get(r["product"]) or r["product"],
+                        "question": r["question"], "answer": r["answer"], "topic": TOPIC_LABELS.get(r["topic"], "")}
+                       for r in rows[:40]],
+        }

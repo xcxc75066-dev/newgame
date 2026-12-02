@@ -2121,6 +2121,23 @@
           why.texts.length ? h('div', { class: 'why-texts' }, h('p', { class: 'hint', text: '✍️ اللي كتبو بيديهم:' }),
             ...why.texts.map((x) => h('p', { text: `«${x.text}» — ${x.product}` }))) : null));
       }
+      const ask = o.assistant;
+      if (ask && ask.questions) {
+        const when = (ts) => { try { return new Date(ts * 1000).toLocaleString('fr-MA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } };
+        parts.push(card('chat', `💬 شنو كيسولو الزبناء (المساعد) · ${ask.questions} سؤال`,
+          table(['', 'العدد'], [
+            ['سؤالات', ask.questions],
+            ['زوار سولو', ask.visitors],
+            ['✅ طلبو من بعد ما سولو', ask.ordered],
+            ...(ask.failed ? [['⚠️ ما قدرش يجاوب (مشكل فـ OpenRouter)', ask.failed]] : [])
+          ]),
+          ask.topics.length ? h('div', {}, h('p', { class: 'hint', text: 'على شنو كيسولو:' }),
+            pills(ask.topics, (x) => `${x.label}: ${x.count}`)) : null,
+          h('p', { class: 'hint', text: '🗨️ آخر الأسئلة والأجوبة:' }),
+          h('div', { class: 'journeys' }, ...ask.recent.map((x) => h('div', { class: 'journey' },
+            h('div', { class: 'journey-head' }, h('b', { text: x.question }), h('small', { text: `${when(x.when)} · ${x.topic}${state.statsProduct ? '' : ` · ${x.product}`}` })),
+            h('p', { class: 'ask-answer', text: `🤖 ${x.answer}` }))))));
+      }
       const jr = o.journey;
       if (jr && jr.visits) {
         const bar = (pctText) => h('span', { style: `width:${parseFloat(pctText) || 0}%` });

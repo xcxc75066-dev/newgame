@@ -95,6 +95,21 @@
   .sticky.away { transform: translateY(120%); }
   .sticky .cta { margin: 0 auto; max-width: 508px; }
   .missing { text-align: center; padding: 60px 20px; }
+  /* 💬 ask the assistant */
+  .ask { background: #fff; border: 1px solid var(--line); border-radius: 20px; padding: 16px; margin: 22px 0 0; }
+  .ask h3 { margin: 0 0 4px; font-size: 1.05rem; color: var(--green); }
+  .ask .sub { margin: 0 0 12px; color: var(--muted); font-size: .82rem; }
+  .ask-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .ask-chips button { border: 1.5px solid var(--line); background: var(--bg); border-radius: 999px; padding: 7px 11px; font: 600 .82rem Alexandria, sans-serif; color: var(--text); cursor: pointer; }
+  .ask-log { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+  .ask-log p { margin: 0; padding: 9px 12px; border-radius: 14px; font-size: .9rem; line-height: 1.7; max-width: 88%; white-space: pre-line; }
+  .ask-log .q { align-self: flex-start; background: var(--green); color: #fff; border-bottom-right-radius: 4px; }
+  .ask-log .a { align-self: flex-end; background: #f1eee6; color: var(--text); border-bottom-left-radius: 4px; }
+  .ask-log .a.wait { color: var(--muted); }
+  .ask-row { display: flex; gap: 8px; }
+  .ask-row input { flex: 1; min-width: 0; border: 1.5px solid var(--line); border-radius: 14px; padding: 11px 14px; font: 16px Alexandria, sans-serif; }
+  .ask-row button { border: 0; border-radius: 14px; background: var(--green); color: #fff; font: 700 .95rem Alexandria, sans-serif; padding: 0 16px; cursor: pointer; }
+  .ask-row button:disabled { opacity: .5; }
   /* 📱 WhatsApp: a button under the form, and a round icon always on screen */
   .wa-btn { text-decoration: none; display: flex; justify-content: center; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 16px; background: #25D366; color: #fff; font: 700 1rem Alexandria, sans-serif; padding: 13px; margin: 10px 0 0; cursor: pointer; }
   .wa-btn svg, .wa-float svg { width: 22px; height: 22px; fill: #fff; }
@@ -355,6 +370,44 @@
       stockLine, submit, error,
       waButton('form'),
       el('p', { class: 'note', text: '🚚 يصلك طلبك خلال 24 إلى 48 ساعة · لا تدفع حتى تستلم' }));
+    // ---------------- 💬 "ask any question about this product" (AI, from the product's facts only)
+    if (product.assistant) {
+      const log = el('div', { class: 'ask-log' });
+      const input = el('input', { type: 'text', maxlength: '300', placeholder: 'اكتب سؤالك هنا…', 'aria-label': 'سؤالك' });
+      const send = el('button', { type: 'submit', text: 'إرسال' });
+      const history = [];
+      let busy = false;
+      const askNow = async (text) => {
+        const question = String(text || '').trim();
+        if (!question || busy) return;
+        busy = true; send.disabled = true; input.value = '';
+        step('ask');
+        log.append(el('p', { class: 'q', text: question }));
+        const wait = el('p', { class: 'a wait', text: '… كنكتب الجواب' });
+        log.append(wait);
+        wait.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        const id = ids();
+        let answer = '';
+        try {
+          const response = await fetch('/api/assistant', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ product: pid, question, history, v: id.v, s: id.s, ...(ownerKey() ? { me: ownerKey() } : {}) }) });
+          const data = await response.json().catch(() => ({}));
+          answer = data.answer || data.error || '';
+        } catch (_) { /* below */ }
+        if (!answer) answer = 'سمح لينا، ما قدرناش نجاوبو دابا. راسلنا على واتساب ونجاوبوك بسرعة 🙏';
+        wait.classList.remove('wait'); wait.textContent = answer;
+        history.push({ role: 'user', content: question }, { role: 'assistant', content: answer });
+        busy = false; send.disabled = false;
+      };
+      const chips = ['شحال كيوصل التوصيل؟', 'واش نقدر نشوفو قبل ما نخلص؟', 'شنو الألوان والمقاسات؟', 'واش الجودة مزيانة؟']
+        .map((q) => el('button', { type: 'button', text: q, onclick: () => askNow(q) }));
+      const row = el('form', { class: 'ask-row', onsubmit: (e) => { e.preventDefault(); askNow(input.value); } }, input, send);
+      page.append(el('section', { class: 'ask', id: 'ask' },
+        el('h3', { text: '💬 اسأل أي سؤال حول هذا المنتج' }),
+        el('p', { class: 'sub', text: 'المساعد كيجاوبك فالحين، بالدارجة ولا العربية ولا الفرنسية.' }),
+        el('div', { class: 'ask-chips' }, ...chips), log, row));
+    }
+
     page.append(form);
 
     page.append(el('section', { class: 'faq' },

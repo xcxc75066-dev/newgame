@@ -565,7 +565,18 @@ class Analytics:
             v = visits.setdefault((r["session"], r["product"]), {"steps": {}, "start": r["ts"], "device": r["device"],
                                                                  "product": r["product"], "session": r["session"]})
             v["steps"].setdefault(r["value"], r["num"] if r["num"] is not None else 0)
-        opened = [v for v in visits.values() if "open" in v["steps"]] or list(visits.values())
+        titles = {str(p.get("pro-id123") or ""): str(p.get("title") or "") for p in self.products_reader()}
+        all_visits = [v for v in visits.values() if "open" in v["steps"]] or list(visits.values())
+        result = self._journey_summary(all_visits, sources, titles)
+        # the same, product by product (newest product first), so two ads are never mixed
+        by_product: dict[str, list] = {}
+        for v in sorted(all_visits, key=lambda v: -v["start"]):
+            by_product.setdefault(v["product"], []).append(v)
+        result["products"] = [{"slug": slug, "title": titles.get(slug) or slug, **self._journey_summary(vs, sources, titles)}
+                              for slug, vs in by_product.items()]
+        return result
+
+    def _journey_summary(self, opened: list, sources: dict, titles: dict) -> dict[str, Any]:
         total = len(opened)
         counts = Counter(k for v in opened for k in v["steps"])
 
@@ -582,7 +593,6 @@ class Analytics:
             if "order" not in v["steps"]:
                 reached = [k for k in STEP_PATH if k in v["steps"]]
                 stops[reached[-1] if reached else "open"] += 1
-        titles = {str(p.get("pro-id123") or ""): str(p.get("title") or "") for p in self.products_reader()}
         order = list(STEPS)
         return {
             "visits": total, "path": path, "steps": steps,

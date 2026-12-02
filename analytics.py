@@ -54,6 +54,8 @@ STEPS = {
     "typed_name": "كتب الاسم", "typed_phone": "كتب الهاتف", "typed_address": "كتب العنوان", "submit": "ضغط «تأكيد الطلب»",
     "form_error": "غلط فالفورم", "send_failed": "الإرسال فشل", "order": "✅ الطلب تسجل",
     "faq": "حل الأسئلة", "whatsapp": "ضغط واتساب", "back": "ضغط رجوع", "left": "خرج من الصفحة",
+    "wa_form": "📱 زر واتساب تحت الفورم", "wa_float": "📱 أيقونة واتساب الثابتة",
+    "wa_confirm": "📱 أكد وخرج للواتساب", "wa_cancel": "📱 رجع للصفحة (ما خرجش)",
 }
 # the main path, shown as a funnel
 STEP_PATH = ["open", "scroll_25", "photo_2", "scroll_50", "form_seen", "typed_name", "typed_phone", "typed_address", "submit", "order"]
@@ -595,8 +597,11 @@ class Analytics:
                 reached = [k for k in STEP_PATH if k in v["steps"]]
                 stops[reached[-1] if reached else "open"] += 1
         order = list(STEPS)
+        wa = {k: counts.get(k, 0) for k in ("wa_form", "wa_float", "wa_confirm", "wa_cancel")}
         return {
             "visits": total, "path": path, "steps": steps,
+            "whatsapp": {**wa, "clicks": wa["wa_form"] + wa["wa_float"],
+                         "confirm_pct": _pct(wa["wa_confirm"], wa["wa_form"] + wa["wa_float"])},
             "stops": [{"label": STEPS[k], "visits": n, "pct": _pct(n, total)} for k, n in stops.most_common()],
             "recent": [{
                 "when": datetime.fromtimestamp(v["start"], timezone.utc).isoformat(),

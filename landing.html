@@ -95,6 +95,16 @@
   .sticky.away { transform: translateY(120%); }
   .sticky .cta { margin: 0 auto; max-width: 508px; }
   .missing { text-align: center; padding: 60px 20px; }
+  /* 📱 WhatsApp: a button under the form, and a round icon always on screen */
+  .wa-btn { text-decoration: none; display: flex; justify-content: center; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 16px; background: #25D366; color: #fff; font: 700 1rem Alexandria, sans-serif; padding: 13px; margin: 10px 0 0; cursor: pointer; }
+  .wa-btn svg, .wa-float svg { width: 22px; height: 22px; fill: #fff; }
+  .wa-float { position: fixed; left: 16px; bottom: calc(86px + env(safe-area-inset-bottom)); z-index: 11; width: 54px; height: 54px; border-radius: 50%; border: 0; background: #25D366; box-shadow: 0 6px 18px rgba(0,0,0,.25); display: grid; place-items: center; cursor: pointer; }
+  .wa-float svg { width: 30px; height: 30px; }
+  .wa-confirm { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; }
+  .wa-confirm > div { width: 100%; background: #fff; border-radius: 20px 20px 0 0; padding: 20px 18px calc(18px + env(safe-area-inset-bottom)); text-align: center; }
+  .wa-confirm b { display: block; font-size: 1.05rem; margin-bottom: 6px; }
+  .wa-confirm p { margin: 0 0 14px; color: var(--muted); font-size: .9rem; line-height: 1.7; }
+  .wa-stay { display: block; width: 100%; border: 1.5px solid var(--line); background: #fff; border-radius: 16px; padding: 12px; font: 700 .95rem Alexandria, sans-serif; color: var(--text); margin-top: 8px; cursor: pointer; }
   .why-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; max-height: 46vh; overflow-y: auto; padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
     background: #fff; border-radius: 20px 20px 0 0; box-shadow: 0 -10px 30px rgba(0,0,0,.18); transform: translateY(110%); transition: transform .3s ease; }
   .why-sheet.open { transform: translateY(0); }
@@ -265,6 +275,30 @@
     const groupName = (name) => GROUP_NAMES[String(name || '').trim().toLowerCase()] || name;
     const unit = () => Number(product.price) + groups.reduce((sum, g, i) => sum + Number(g.options[chosen[i]].priceAdd || 0), 0);
 
+    // ---------------- 📱 order on WhatsApp: a confirmation first (they are about to leave the page)
+    const WA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1-.7-.3-1.4-.7-2-1.3-.5-.5-1-1.1-1.3-1.7-.1-.2 0-.4.1-.5l.4-.5.3-.4v-.4l-.8-1.9c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.5.1-.7.3-.2.3-.9.9-.9 2.2s.9 2.5 1 2.7c.1.2 1.8 2.8 4.4 3.9 1.6.7 2.3.8 3.1.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3z"/></svg>';
+    function waMessage() {
+      const picked = (typeof groups !== 'undefined' ? groups : []).map((g, i) => `${groupName(g.name)}: ${g.options[chosen[i]].name}`);
+      return ['السلام عليكم، بغيت نطلب:', product.title, `الثمن: ${money(unit() * qty)}${qty > 1 ? ` (الكمية: ${qty})` : ''}`, ...picked, location.origin + location.pathname].join('\n');
+    }
+    function waConfirm(from) {
+      step(`wa_${from}`);
+      const box = el('div', { class: 'wa-confirm', role: 'dialog' }, el('div', {},
+        el('b', { text: 'ستنتقل الآن إلى واتساب 📱' }),
+        el('p', { text: 'ستغادر هذه الصفحة وتفتح محادثة واتساب مع رسالة جاهزة بطلبك. هل تريد المتابعة؟' }),
+        el('a', { class: 'wa-btn', href: `${WHATSAPP}?text=${encodeURIComponent(waMessage())}`, target: '_blank', rel: 'noopener',
+          onclick: () => { step('wa_confirm'); setTimeout(() => box.remove(), 300); } }),
+        el('button', { type: 'button', class: 'wa-stay', text: 'لا، أبقى في الصفحة', onclick: () => { step('wa_cancel'); box.remove(); } })));
+      box.querySelector('.wa-btn').innerHTML = `${WA_ICON} نعم، افتح واتساب`;
+      box.addEventListener('click', (e) => { if (e.target === box) { step('wa_cancel'); box.remove(); } });
+      document.body.append(box);
+    }
+    function waButton(from) {
+      const button = el('button', { type: 'button', class: 'wa-btn', onclick: () => waConfirm(from) });
+      button.innerHTML = `${WA_ICON} اطلب عبر الواتساب`;
+      return button;
+    }
+
     const name = el('input', { placeholder: 'الاسم الكامل', autocomplete: 'name', maxlength: '120' });
     const phone = el('input', { placeholder: 'رقم الهاتف', autocomplete: 'tel', inputmode: 'tel', dir: 'ltr', maxlength: '20', style: 'text-align:right' });
     const address = el('input', { placeholder: 'المدينة والعنوان', autocomplete: 'street-address', maxlength: '300' });
@@ -319,6 +353,7 @@
         el('button', { type: 'button', 'aria-label': 'أضف', text: '+', onclick: () => { qty = Math.min(99, qty + 1); refresh(); step('quantity'); } }))),
       el('div', { class: 'total' }, el('span', { text: 'المجموع (التوصيل مجاني)' }), totalValue),
       stockLine, submit, error,
+      waButton('form'),
       el('p', { class: 'note', text: '🚚 يصلك طلبك خلال 24 إلى 48 ساعة · لا تدفع حتى تستلم' }));
     page.append(form);
 
@@ -382,6 +417,10 @@
         submit.textContent = '✅ تأكيد الطلب';
       }
     });
+
+    const waFloat = el('button', { type: 'button', class: 'wa-float', 'aria-label': 'اطلب عبر الواتساب', onclick: () => waConfirm('float') });
+    waFloat.innerHTML = WA_ICON;
+    document.body.append(waFloat);
 
     // ---------------- the button that stays at the bottom, hidden while the form is on screen
     const sticky = document.getElementById('sticky');

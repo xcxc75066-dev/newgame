@@ -257,6 +257,7 @@ HOW TO ANSWER:
                 if not answer:
                     raise ValueError(f"empty answer from {model}")
                 ProductAssistant.last_error = ""
+                LOGGER.info("assistant answered with %s", model)
                 break
             except (urllib.error.URLError, TimeoutError, ValueError, KeyError, json.JSONDecodeError, OSError) as exc:
                 LOGGER.warning("assistant failed with %s: %s", model, exc)

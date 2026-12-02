@@ -134,6 +134,7 @@
   .why-send { background: var(--green) !important; color: #fff !important; }
   .why-thanks { text-align: center; padding: 18px 6px; font-weight: 700; color: var(--green); font-size: 1.1rem; line-height: 1.8; }
 </style>
+<script src="/assets/pixel.js?v=1"></script>
 </head>
 <body>
   <header class="top"><a href="/" aria-label="Amani Boutique Maroc"><svg class="brand-logo" viewBox="0 0 148 56" role="img" aria-label="Amani Boutique Maroc" style="direction:ltr"><text x="2" y="28" class="logo-word" font-size="27" font-weight="700" textLength="116" lengthAdjust="spacingAndGlyphs">AMANI</text><rect x="124" y="7" width="20" height="20" rx="4" fill="#C1272D"/><path d="M134.00 11.00 L138.00 23.30 L127.53 15.70 L140.47 15.70 L130.00 23.30 Z" fill="none" stroke="#006233" stroke-width="1.6" stroke-linejoin="miter"/><rect x="2" y="35" width="71" height="3" fill="#C1272D"/><rect x="73" y="35" width="71" height="3" fill="#006233"/><text x="2" y="52" class="logo-sub" font-size="9.2" font-weight="600" textLength="141" lengthAdjust="spacing">BOUTIQUE MAROC</text></svg></a></header>
@@ -302,7 +303,7 @@
         el('b', { text: 'ستنتقل الآن إلى واتساب 📱' }),
         el('p', { text: 'ستغادر هذه الصفحة وتفتح محادثة واتساب مع رسالة جاهزة بطلبك. هل تريد المتابعة؟' }),
         el('a', { class: 'wa-btn', href: `${WHATSAPP}?text=${encodeURIComponent(waMessage())}`, target: '_blank', rel: 'noopener',
-          onclick: () => { step('wa_confirm'); setTimeout(() => box.remove(), 300); } }),
+          onclick: () => { step('wa_confirm'); amaniPixel('Contact', { id: pid, name: product.title }, 'contact'); setTimeout(() => box.remove(), 300); } }),
         el('button', { type: 'button', class: 'wa-stay', text: 'لا، أبقى في الصفحة', onclick: () => { step('wa_cancel'); box.remove(); } })));
       box.querySelector('.wa-btn').innerHTML = `${WA_ICON} نعم، افتح واتساب`;
       box.addEventListener('click', (e) => { if (e.target === box) { step('wa_cancel'); box.remove(); } });
@@ -421,7 +422,7 @@
     let started = false;
     // "started the form" = tapped into a field (name, phone, address); a color or the quantity does not count
     form.addEventListener('focusin', (event) => {
-      if (!started && event.target && event.target.tagName === 'INPUT') { started = true; track('checkout_open'); }
+      if (!started && event.target && event.target.tagName === 'INPUT') { started = true; track('checkout_open'); amaniPixel('InitiateCheckout', { id: pid, name: product.title, mad: unit() * qty, qty }, 'checkout'); }
     });
     name.addEventListener('input', () => step('typed_name'));
     phone.addEventListener('input', () => step('typed_phone'));
@@ -455,6 +456,7 @@
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || data.message || '');
         step('order');
+        amaniPixel('Purchase', { id: pid, name: product.title, mad: payload.total, qty }, 'purchase');
         form.replaceChildren(el('div', { class: 'done' },
           el('b', { text: '✅ تم استلام طلبك، شكراً لك!' }),
           el('p', { text: `رقم الطلب: ${data.order_number || ''}` }),
@@ -492,6 +494,7 @@
     refresh();
 
     // ---------------- statistics: the visit, the product, the time on it
+    amaniPixel('ViewContent', { id: pid, name: product.title, mad: unit() }, 'view');
     track('product_view', { product: pid }); // also records the visit when the session is new
     step('open');
     const scrollMarks = [25, 50, 75, 100];

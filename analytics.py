@@ -534,6 +534,104 @@ class Analytics:
         rows.sort(key=lambda r: (-r["orders"], -r["unique"], -r["views"], r["product"]))
         return rows
 
+    def product_days(self, days: int = 90) -> dict[str, list[dict[str, Any]]]:
+        """📅 Product by product, day by day (Morocco time), only the days with visits or orders,
+        newest day first. Works on the history already stored, so old days show up too."""
+        t1 = time.time()
+        t0 = t1 - days * 86400
+        local_day = lambda ts: datetime.fromtimestamp(ts, SHOP_TZ).strftime("%Y-%m-%d")
+        visits: dict[tuple[str, str], dict[str, Any]] = {}
+        with self._connect() as connection:
+            for r in connection.execute(
+                "SELECT product, session, visitor, MIN(ts) AS ts FROM events"
+                " WHERE type IN ('product_view', 'step') AND product <> '' AND ts >= ? AND ts < ?"
+                " GROUP BY product, session", (t0, t1)):
+                visits[(r["product"], r["session"])] = {
+                    "day": local_day(r["ts"]), "visitor": r["visitor"], "secs": 0, "steps": set(), "cart": False}
+            for r in connection.execute(
+                "SELECT product, session, SUM(num) AS secs FROM events"
+                " WHERE type = 'product_time' AND ts >= ? AND ts < ? GROUP BY product, session", (t0, t1)):
+                if (r["product"], r["session"]) in visits:
+                    visits[(r["product"], r["session"])]["secs"] = min(int(r["secs"] or 0), MAX_PRODUCT_SECONDS * 6)
+            for r in connection.execute(
+                "SELECT DISTINCT product, session, value FROM events WHERE type = 'step' AND ts >= ? AND ts < ?"
+                " AND value IN ('form_seen', 'typed_name', 'typed_phone', 'typed_address', 'back',"
+                " 'whatsapp', 'wa_form', 'wa_float', 'wa_confirm')", (t0, t1)):
+                if (r["product"], r["session"]) in visits:
+                    visits[(r["product"], r["session"])]["steps"].add(r["value"])
+            for r in connection.execute(
+                "SELECT DISTINCT product, session FROM events WHERE type = 'add_to_cart' AND ts >= ? AND ts < ?",
+                (t0, t1)):
+                if (r["product"], r["session"]) in visits:
+                    visits[(r["product"], r["session"])]["cart"] = True
+            sources = {r["session"]: r["source"] for r in connection.execute(
+                "SELECT session, source FROM events WHERE type = 'visit' AND ts >= ? AND ts < ?", (t0 - 86400, t1))}
+            order_rows = connection.execute(
+                "SELECT i.product_id, o.order_id, o.created_at, i.quantity, i.line_total_cents"
+                " FROM order_items i JOIN orders o ON o.order_id = i.order_id"
+                " WHERE o.created_at >= ? AND o.status <> 'cancelled'",
+                (_iso_utc(datetime.fromtimestamp(t0, timezone.utc)),)).fetchall()
+
+        slug_of: dict[str, str] = {}
+        for item in self.products_reader():
+            slug = str(item.get("pro-id123") or "")
+            if slug:
+                slug_of[slug] = slug
+                if item.get("id"):
+                    slug_of.setdefault(str(item.get("id")), slug)
+
+        blank = lambda: {"visits": 0, "people": set(), "quick": 0, "secs": 0, "timed": 0, "form": 0, "typed": 0,
+                         "cart": 0, "whatsapp": 0, "back": 0, "orders": set(), "quantity": 0, "cents": 0,
+                         "sources": Counter()}
+        table: dict[str, dict[str, dict[str, Any]]] = defaultdict(lambda: defaultdict(blank))
+        for (slug, session), v in visits.items():
+            d = table[slug][v["day"]]
+            d["visits"] += 1
+            d["people"].add(v["visitor"])
+            d["quick"] += v["secs"] < 10  # left in under 10 seconds
+            if v["secs"]:
+                d["secs"] += v["secs"]
+                d["timed"] += 1
+            steps = v["steps"]
+            d["form"] += "form_seen" in steps
+            d["typed"] += bool(steps & {"typed_name", "typed_phone", "typed_address"})
+            d["whatsapp"] += bool(steps & {"whatsapp", "wa_form", "wa_float", "wa_confirm"})
+            d["back"] += "back" in steps
+            d["cart"] += v["cart"]
+            d["sources"][sources.get(session) or "direct"] += 1
+        for r in order_rows:
+            slug = slug_of.get(r["product_id"], r["product_id"])
+            try:
+                day = datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).astimezone(SHOP_TZ).strftime("%Y-%m-%d")
+            except ValueError:
+                continue
+            d = table[slug][day]
+            d["orders"].add(r["order_id"])
+            d["quantity"] += r["quantity"] or 0
+            d["cents"] += r["line_total_cents"] or 0
+
+        result: dict[str, list[dict[str, Any]]] = {}
+        for slug, by_day in table.items():
+            rows = []
+            for day, d in sorted(by_day.items(), reverse=True):
+                orders = len(d["orders"])
+                if not d["visits"] and not orders:
+                    continue
+                top = d["sources"].most_common(1)
+                rows.append({
+                    "day": day, "visits": d["visits"], "people": len(d["people"]),
+                    "quick": d["quick"], "quick_pct": _pct(d["quick"], d["visits"]),
+                    "avg_seconds": round(d["secs"] / d["timed"]) if d["timed"] else 0,
+                    "form": d["form"], "typed": d["typed"], "cart": d["cart"],
+                    "whatsapp": d["whatsapp"], "back": d["back"],
+                    "orders": orders, "quantity": d["quantity"], "revenue": d["cents"] / 100,
+                    "conversion": _pct(orders, d["visits"]),
+                    "source": SOURCE_LABELS.get(top[0][0], "") if top else "",
+                })
+            if rows:
+                result[slug] = rows
+        return result
+
     @staticmethod
     def products_csv(rows: list[dict[str, Any]]) -> bytes:
         out = io.StringIO()

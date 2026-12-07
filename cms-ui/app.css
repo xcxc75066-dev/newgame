@@ -391,6 +391,11 @@ input[type=date] { color-scheme: inherit; }
 .funnel-bar { height: 12px; border-radius: 999px; background: var(--inset); overflow: hidden; }
 .funnel-bar span { display: block; height: 100%; background: var(--primary); border-radius: 999px; }
 .funnel-row b { text-align: left; direction: ltr; }
+.day-box { border-top: 1px solid var(--line); padding: 10px 0 4px; }
+.day-box:first-of-type { border-top: 0; }
+.day-box summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; font-size: 14px; }
+.day-box summary small { color: var(--muted); font-size: 12px; }
+.day-box .hint { white-space: pre-line; }
 .table-wrap { overflow-x: auto; }
 .table-wrap table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table-wrap table.wide { min-width: 560px; }

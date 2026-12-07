@@ -2111,6 +2111,59 @@
     } catch (error) { toast(error.message, 'error'); }
   });
 
+  // 📅 every product, day by day (last 90 days): only the days that had visits or orders
+  const DAY_NAMES = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  function dayLabel(iso) {
+    const [y, m, d] = iso.split('-').map(Number);
+    return `${DAY_NAMES[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`;
+  }
+  const pctNumber = (text) => Number(String(text).replace('%', '')) || 0;
+
+  function productDaysCard(data, secs) {
+    const byDay = data.days || {};
+    const titles = Object.fromEntries((data.products || []).map((r) => [r.slug, r.product]));
+    let slugs = Object.keys(byDay);
+    if (state.statsProduct) slugs = slugs.filter((s) => s === state.statsProduct);
+    if (!slugs.length) return null;
+    const total = (slug) => byDay[slug].reduce((n, d) => n + d.visits, 0);
+    // newest activity first, then the most visited
+    slugs.sort((a, b) => (byDay[b][0].day.localeCompare(byDay[a][0].day)) || (total(b) - total(a)));
+    const blocks = slugs.slice(0, 20).map((slug, i) => {
+      const rows = byDay[slug];
+      const has = (key) => rows.some((d) => d[key]);
+      const cols = [
+        ['النهار', (d) => dayLabel(d.day)],
+        ['زيارات', (d) => d.visits],
+        ['خرجو بسرعة', (d) => (d.visits ? `${d.quick} · ${d.quick_pct}` : '—')],
+        ['الوقت', (d) => secs(d.avg_seconds)],
+        has('form') && ['شافو الفورم', (d) => d.form],
+        has('typed') && ['بداو يكتبو', (d) => d.typed],
+        has('cart') && ['للسلة', (d) => d.cart],
+        has('whatsapp') && ['واتساب', (d) => d.whatsapp],
+        has('back') && ['رجوع', (d) => d.back],
+        ['طلبات', (d) => (d.orders ? `✅ ${d.orders}` : '0')],
+        has('revenue') && ['مداخيل', (d) => money(d.revenue)],
+        ['التحويل', (d) => d.conversion],
+        ['منين', (d) => d.source || '—'],
+      ].filter(Boolean);
+      // the days worth a look: the best one, and the one where most left in under 10 seconds
+      const counted = rows.filter((d) => d.visits >= 5);
+      const best = [...rows].sort((a, b) => (b.orders - a.orders) || (pctNumber(a.quick_pct) - pctNumber(b.quick_pct)))[0];
+      const worst = [...counted].sort((a, b) => pctNumber(b.quick_pct) - pctNumber(a.quick_pct))[0];
+      const notes = [];
+      if (best && best.orders) notes.push(`🟢 أحسن نهار: ${dayLabel(best.day)} (${best.orders} طلب من ${best.visits} زيارة)`);
+      if (worst && pctNumber(worst.quick_pct) > 0) notes.push(`🔴 أكثر نهار خرجو فيه بسرعة: ${dayLabel(worst.day)} (${worst.quick_pct})`);
+      const summary = h('summary', {}, h('b', { text: titles[slug] || slug }),
+        h('small', { text: ` · ${rows.length} ${rows.length === 1 ? 'نهار' : 'أيام'} · ${total(slug)} زيارة` }));
+      return h('details', { class: 'day-box', open: Boolean(state.statsProduct) || i === 0 }, summary,
+        notes.length ? h('p', { class: 'hint', text: notes.join('\n') }) : null,
+        table(cols.map(([title]) => title), rows.map((d) => cols.map(([, get]) => get(d)))));
+    });
+    return card('clock', 'نهار بنهار (آخر 90 يوم)',
+      h('p', { class: 'hint', text: 'غير الأيام الي كانو فيها زيارات ولا طلبات. «خرجو بسرعة» = بقاو أقل من 10 ثواني فالمنتوج. طلبات الواتساب ما كتحسبش هنا.' }),
+      ...blocks);
+  }
+
   async function loadStats() {
     const body = $('statsBody');
     body.replaceChildren(h('div', { class: 'spinner' }));
@@ -2144,6 +2197,8 @@
           products.map((r) => [r.product, r.interest || 0, r.unique, secs(r.avg_seconds), r.video_play ? `${r.video_half || 0}/${r.video_play}` : '—',
             r.returning, r.cart, r.orders, money(r.revenue)]))
         : h('p', { class: 'hint', text: 'ما كاين حتى مشاهدة فهاد المدة.' })));
+      const daysCard = productDaysCard(data, secs);
+      if (daysCard) parts.push(daysCard);
       if (o.sources.length) parts.push(card('megaphone', 'منين جاو الزوار', table(['المصدر', 'زوار', 'طلبات'], o.sources.map((x) => [x.label, x.visitors, x.orders]))));
       if (o.campaigns.length) parts.push(card('target', 'الإعلانات (utm_campaign)', table(['الحملة', 'زوار', 'طلبات'], o.campaigns.map((x) => [x.campaign, x.visitors, x.orders]))));
       const pills = (items, render) => h('div', { class: 'kv' }, ...items.map((x) => h('span', { text: render(x) })));

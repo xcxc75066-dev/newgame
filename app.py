@@ -1354,6 +1354,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "overview": overview,
                     "products": rows,
+                    "days": self.server.analytics.product_days(),  # 📅 last 90 days, whatever the period
                     "telegram": self.server.analytics.telegram_configured(),
                 })
                 return

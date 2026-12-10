@@ -241,11 +241,14 @@ def safe_image_url(value: Any) -> str:
         return image
     return ""
 
+# Arabic-Indic and Persian digits (٠١٢… ۰۱۲…) become 0-9, so the CMS can call or WhatsApp the number
+PHONE_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
 def normalise_phone(value: Any) -> str:
-    phone = clean_text(value, "customer.phone", max_length=40)
-    if not re.fullmatch(r"[0-9+() .-]{6,40}", phone):
-        raise OrderValidationError("customer.phone contains unsupported characters.")
-    return phone
+    # Any phone is taken, even 2 digits: the only rule is that it is not empty. A short or
+    # odd number is better than a lost order (the shop calls every buyer to confirm anyway).
+    return clean_text(value, "customer.phone", max_length=40).translate(PHONE_DIGITS)
 
 def json_object(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
@@ -1341,7 +1344,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     self._write_body(body)
                     return
                 picked = (query.get("product") or [""])[0][:160]
-                overview = self.server.analytics.overview(start, end, picked)
+                overview = self.server.analytics.overview(start, end, picked, with_typing=True)
                 titles = {str(p.get("pro-id123") or ""): str(p.get("title") or "")
                           for p in self.server.analytics.products_reader()}
                 with sqlite3.connect(self.server.config.db_path) as connection:
@@ -1356,6 +1359,14 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     "products": rows,
                     "telegram": self.server.analytics.telegram_configured(),
                 })
+                return
+            if path == "/api/cms/typing" and method == "GET":
+                # ⌨️ one visit's typing in the order form, for the replay (▶️ on a visit card)
+                log = self.server.analytics.typing_log(
+                    (query.get("session") or [""])[0][:64], (query.get("product") or [""])[0][:160])
+                if log is None:
+                    raise CmsError(404, "ما كاين حتى كتابة مسجلة لهاد الزيارة.")
+                self._send_cms(HTTPStatus.OK, {"ok": True, **log})
                 return
             if path == "/api/cms/dashboard" and method == "GET":
                 self._send_cms(HTTPStatus.OK, {
@@ -1691,6 +1702,16 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             # whether an event was kept (bad or excessive events are dropped).
             try:
                 self.server.analytics.record(self._read_json(), self._get_client_ip())
+            except (OrderValidationError, sqlite3.Error):
+                pass
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        if path == "/api/typing":
+            # ⌨️ the order form of the ad page, letter by letter (only the CMS can read it). Always 204.
+            try:
+                self.server.analytics.record_typing(self._read_json(), self._get_client_ip())
             except (OrderValidationError, sqlite3.Error):
                 pass
             self.send_response(HTTPStatus.NO_CONTENT)

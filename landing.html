@@ -133,6 +133,19 @@
   .why-other input { flex: 1; min-width: 0; border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; font: 16px Alexandria, sans-serif; }
   .why-send { background: var(--green) !important; color: #fff !important; }
   .why-thanks { text-align: center; padding: 18px 6px; font-weight: 700; color: var(--green); font-size: 1.1rem; line-height: 1.8; }
+  /* 🔔 everything typed but not sent, and leaving: one window with a button that sends it */
+  .exit-pop { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .exit-card { position: relative; width: 100%; max-width: 380px; background: #fff; border-radius: 22px; padding: 30px 20px 22px; text-align: center; box-shadow: 0 18px 50px rgba(0,0,0,.3); }
+  .exit-close { position: absolute; top: 8px; left: 8px; width: 26px; height: 26px; border: 0; border-radius: 50%; background: #f0f0f0; color: #666; font-size: 1rem; line-height: 26px; padding: 0; cursor: pointer; }
+  .exit-title { margin: 4px 0 8px; font-size: 1.15rem; font-weight: 700; line-height: 1.6; }
+  .exit-sub { margin: 0 0 18px; color: var(--muted); font-size: .86rem; line-height: 1.7; }
+  @keyframes tremble {
+    0%, 100% { transform: translateX(0) rotate(0); }
+    10%, 30%, 50%, 70%, 90% { transform: translateX(-4px) rotate(-1.5deg); }
+    20%, 40%, 60%, 80% { transform: translateX(4px) rotate(1.5deg); }
+  }
+  .exit-send { display: block; width: 100%; border: 0; border-radius: 16px; background: var(--green); color: #fff; font: 700 1.05rem Alexandria, sans-serif; padding: 15px; cursor: pointer; animation: tremble .8s ease-in-out infinite; }
+  .exit-send:disabled { animation: none; opacity: .75; }
 </style>
 <script src="/assets/pixel.js?v=1"></script>
 </head>
@@ -420,6 +433,8 @@
 
     // ---------------- sending the order
     let started = false;
+    let ordered = false; // true only once the order is really saved
+    let sending = false;
     // "started the form" = tapped into a field (name, phone, address); a color or the quantity does not count
     form.addEventListener('focusin', (event) => {
       if (!started && event.target && event.target.tagName === 'INPUT') { started = true; track('checkout_open'); amaniPixel('InitiateCheckout', { id: pid, name: product.title, mad: unit() * qty, qty }, 'checkout'); }
@@ -427,17 +442,57 @@
     name.addEventListener('input', () => step('typed_name'));
     phone.addEventListener('input', () => step('typed_phone'));
     address.addEventListener('input', () => step('typed_address'));
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
+
+    // ⌨️ every change in the three fields, letter by letter (typing, deleting, pasting, the phone's
+    // suggestions), with the time it happened, so the CMS can replay it like a video. Even one letter
+    // typed before leaving is kept. Sent in small batches (every 2 s), and when the page is left.
+    const FIELDS = [['n', name], ['p', phone], ['a', address]];
+    const typing = { page: randomId(), ops: [], seq: 0, timer: 0, last: { n: '', p: '', a: '' } };
+    function sendTyping() {
+      clearTimeout(typing.timer);
+      typing.timer = 0;
+      while (typing.ops.length) {
+        try {
+          const id = ids();
+          const body = JSON.stringify({ v: id.v, s: id.s, pv: typing.page, product: pid, seq: typing.seq++, ops: typing.ops.splice(0, 300),
+            vals: FIELDS.map(([, input]) => input.value.slice(0, 300)), ...(ownerKey() ? { me: ownerKey() } : {}) });
+          if (!(navigator.sendBeacon && navigator.sendBeacon('/api/typing', new Blob([body], { type: 'application/json' })))) {
+            fetch('/api/typing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+          }
+        } catch (_) { typing.ops = []; } // never breaks the page
+      }
+    }
+    FIELDS.forEach(([key, input]) => input.addEventListener('input', (event) => {
+      const before = typing.last[key];
+      const after = input.value;
+      if (before === after) return;
+      let start = 0;
+      while (start < before.length && start < after.length && before[start] === after[start]) start++;
+      let endBefore = before.length;
+      let endAfter = after.length;
+      while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) { endBefore--; endAfter--; }
+      const how = /^insertFrom(Paste|Drop)/.test(event.inputType || '') ? 'p'
+        : (!event.inputType || event.inputType === 'insertReplacementText') ? 'f' : '';
+      // [ms since the page opened, field, position, letters removed, letters added, p = pasted / f = filled by the phone]
+      typing.ops.push([Date.now() - pageOpened, key, start, endBefore - start, after.slice(start, endAfter), how]);
+      typing.last[key] = after;
+      if (!typing.timer) typing.timer = setTimeout(sendTyping, 2000);
+    }));
+
+    const formFilled = () => FIELDS.every(([, input]) => input.value.trim());
+    async function sendOrder() {
+      if (sending || ordered) return ordered;
       error.textContent = '';
       [name, phone, address].forEach((i) => i.classList.remove('bad'));
-      const digits = phone.value.replace(/\D/g, '');
+      // one single rule: no field left empty (any phone is taken, even 2 digits)
       const problems = [];
-      if (name.value.trim().length < 2) { problems.push('اكتب اسمك الكامل'); name.classList.add('bad'); }
-      if (digits.length < 9 || digits.length > 14) { problems.push('رقم الهاتف غير صحيح'); phone.classList.add('bad'); }
-      if (address.value.trim().length < 3) { problems.push('اكتب المدينة والعنوان'); address.classList.add('bad'); }
+      if (!name.value.trim()) { problems.push('اكتب اسمك'); name.classList.add('bad'); }
+      if (!phone.value.trim()) { problems.push('اكتب رقم الهاتف'); phone.classList.add('bad'); }
+      if (!address.value.trim()) { problems.push('اكتب المدينة والعنوان'); address.classList.add('bad'); }
       step('submit');
-      if (problems.length) { error.textContent = problems.join(' · '); step('form_error'); return; }
+      sendTyping();
+      if (problems.length) { error.textContent = problems.join(' · '); step('form_error'); return false; }
+      sending = true;
       submit.disabled = true;
       submit.textContent = 'جارٍ الإرسال…';
       track('add_to_cart', { product: pid });
@@ -455,6 +510,7 @@
         const response = await fetch('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || data.message || '');
+        ordered = true;
         step('order');
         amaniPixel('Purchase', { id: pid, name: product.title, mad: payload.total, qty }, 'purchase');
         form.replaceChildren(el('div', { class: 'done' },
@@ -463,6 +519,7 @@
           el('p', { text: 'سنتصل بك قريباً لتأكيد الطلب. التوصيل مجاني، وتدفع عند الاستلام.' })));
         document.getElementById('sticky').hidden = true;
         form.scrollIntoView({ block: 'center' });
+        return true;
       } catch (err) {
         const text = String(err.message || '');
         step('send_failed');
@@ -470,8 +527,12 @@
           : 'تعذّر إرسال الطلب. تحقق من الإنترنت وحاول مرة أخرى، أو راسلنا على واتساب.';
         submit.disabled = stock === 0;
         submit.textContent = '✅ تأكيد الطلب';
+        return false;
+      } finally {
+        sending = false;
       }
-    });
+    }
+    form.addEventListener('submit', (event) => { event.preventDefault(); sendOrder(); });
 
     const waFloat = el('button', { type: 'button', class: 'wa-float', 'aria-label': 'اطلب عبر الواتساب', onclick: () => waConfirm('float') });
     waFloat.innerHTML = WA_ICON;
@@ -521,15 +582,13 @@
       const seconds = Math.round(ms / 1000) - sent;
       if (seconds >= 2) { track('product_time', { product: pid, num: Math.min(seconds, 600), value: String(Math.min(seen, 20)) }); sent += seconds; }
     };
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); else since = Date.now(); });
-    window.addEventListener('pagehide', () => { flush(); if (!ordered) step('left'); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flush(); sendTyping(); } else since = Date.now(); });
+    window.addEventListener('pagehide', () => { flush(); sendTyping(); if (!ordered) step('left'); });
 
     // ---------------- back from an ad: one short question (10 s or more, no order), then the shop
     const openedAt = Date.now();
-    let ordered = false;
-    form.addEventListener('submit', () => { ordered = true; });
     const WHY_KEY = 'amani-why-at';
-    const askable = () => !ordered && !ownerKey() && Date.now() - openedAt >= 10000
+    const askable = () => !ordered && !sending && !ownerKey() && Date.now() - openedAt >= 10000
       && !(Number(store(WHY_KEY) || 0) && Date.now() - Number(store(WHY_KEY)) < 7 * 86400000);
     const goShop = () => { flush(); location.replace('/' + location.search); };
     let sheet = null;
@@ -573,6 +632,52 @@
       document.body.append(sheet);
       requestAnimationFrame(() => sheet.classList.add('open'));
     }
+    // ---------------- 🔔 everything typed but not sent, and leaving: one window with a button
+    // (trembling without stop) that sends the order now, and a small × for those who really want to go
+    let exitBox = null;
+    let exitSoftShown = false; // coming back to the page / the mouse going to the top: once per visit
+    const closeExit = () => { if (exitBox) { exitBox.remove(); exitBox = null; } };
+    function showExit(from) {
+      if (exitBox || sheet || ordered || sending || !formFilled()) return false;
+      const waBox = document.querySelector('.wa-confirm');
+      if (waBox) { if (from !== 'back') return false; waBox.remove(); }
+      step('exit_shown');
+      const send = el('button', { type: 'button', class: 'exit-send', text: 'إرسال الطلب الآن' });
+      const close = el('button', { type: 'button', class: 'exit-close', 'aria-label': 'إغلاق', text: '×' });
+      const picked = groups.map((g, i) => g.options[chosen[i]].name).join(' · ');
+      exitBox = el('div', { class: 'exit-pop', role: 'dialog', 'aria-modal': 'true' }, el('div', { class: 'exit-card' },
+        close,
+        el('p', { class: 'exit-title', text: 'يبدو أنك لا زلت لم ترسل الطلب' }),
+        el('p', { class: 'exit-sub', text: `${product.title}${picked ? ` · ${picked}` : ''} · ${money(unit() * qty)}` }),
+        send));
+      send.addEventListener('click', async () => {
+        step('exit_send');
+        send.disabled = true;
+        send.textContent = 'جارٍ الإرسال…';
+        const ok = await sendOrder();
+        closeExit();
+        if (!ok) form.scrollIntoView({ block: 'center' }); // the reason is written under the button
+      });
+      // × : they really want to go (from the back button: they leave; otherwise the window closes)
+      close.addEventListener('click', () => { step('exit_close'); closeExit(); if (from === 'back') goShop(); });
+      document.body.append(exitBox);
+      return true;
+    }
+    // back to the page after a while in another app (not after opening WhatsApp: they may have ordered there)
+    let hiddenAt = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+      const away = hiddenAt ? Date.now() - hiddenAt : 0;
+      hiddenAt = 0;
+      if (away >= 4000 && !exitSoftShown && !stepsDone.has('wa_confirm') && showExit('return')) exitSoftShown = true;
+    });
+    // on a computer: the mouse goes up to leave the page (the tabs, the address bar)
+    if (device() === 'desktop') {
+      document.addEventListener('mouseout', (event) => {
+        if (!event.relatedTarget && event.clientY <= 0 && !exitSoftShown && showExit('mouse')) exitSoftShown = true;
+      });
+    }
+
     const landingUrl = location.pathname + location.search;
     if (!(history.state && history.state.amaniLanding)) {
       try {
@@ -583,12 +688,11 @@
     window.addEventListener('popstate', (event) => {
       if (!(event.state && event.state.amaniShop)) return;
       step('back');
-      if (sheet) { goShop(); return; }                 // back again while the question is open: leave it
-      if (askable()) {
-        try { history.pushState({ amaniLanding: true }, '', landingUrl); } catch (_) { /* ignore */ }
-        ask();
-        return;
-      }
+      const stay = () => { try { history.pushState({ amaniLanding: true }, '', landingUrl); } catch (_) { /* ignore */ } };
+      if (sending) { stay(); return; }                 // the order is on its way: never cut it
+      if (sheet || exitBox) { goShop(); return; }      // back again while a window is open: leave
+      if (showExit('back')) { stay(); return; }       // everything typed, not sent: send it now?
+      if (askable()) { stay(); ask(); return; }
       goShop();
     });
   })();

@@ -94,6 +94,7 @@
     telegram: '<path d="M21 4 3 11l6 2 2 6 3-4 5 4z"/><path d="m9 13 9-6"/>',
     video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3z"/>',
     play: '<path d="M7 4v16l13-8z" fill="currentColor"/>',
+    pause: '<path d="M7 4h3v16H7zM14 4h3v16h-3z" fill="currentColor"/>',
     left: '<path d="m15 18-6-6 6-6"/>',
     right: '<path d="m9 18 6-6-6-6"/>',
     inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/>'
@@ -1692,6 +1693,7 @@
 
   function phoneKey(phone) {
     let digits = String(phone || '').replace(/\D/g, '');
+    if (!digits) return String(phone || '').trim().toLowerCase(); // any phone is taken: no digits = only itself
     if (digits.startsWith('00')) digits = digits.slice(2);
     if (digits.startsWith('212')) digits = `0${digits.slice(3)}`;
     return digits;
@@ -2230,7 +2232,8 @@
               h('div', { class: 'journey-head' },
                 h('b', { text: v.ordered ? '✅ طلب' : '❌ ما طلبش' }),
                 h('small', { text: `${clock(v.when)} · ${v.source} · ${v.device}${pick === '*' ? ` · ${v.product}` : ''}` })),
-              h('div', { class: 'journey-steps' }, ...v.path.map((st) => h('span', { text: `${st.label} ${secs(st.s)}` })))))));
+              h('div', { class: 'journey-steps' }, ...v.path.map((st) => h('span', { text: `${st.label} ${secs(st.s)}` }))),
+              v.typing ? typedBlock(v) : null))));
         };
         const select = h('select', { class: 'journey-pick', 'aria-label': 'المنتوج',
           onchange: (e) => { pick = e.target.value; try { localStorage.setItem('amani-journey-product', pick); } catch (_) { /* ignore */ } draw(); } },
@@ -2255,6 +2258,183 @@
     } catch (error) {
       body.replaceChildren(h('p', { class: 'empty', text: error.message }));
     }
+  }
+
+  // ------------------------------------------------------------ ⌨️ typing replay
+  // The order form of the ad page (name, phone, address), letter by letter: on each visit card,
+  // what was typed, and a button that plays it again like a video, with the seconds between presses.
+  const TYPED_FIELDS = [['n', 'الاسم الكامل', 'الاسم'], ['p', 'رقم الهاتف', 'الهاتف'], ['a', 'المدينة والعنوان', 'العنوان']];
+  const shown = (text) => String(text).replace(/ /g, '␣');
+  const seconds = (ms) => {
+    const s = ms / 1000;
+    if (s < 10) return `${s.toFixed(1)}ث`;
+    if (s < 60) return `${Math.round(s)}ث`;
+    return `${Math.floor(s / 60)}د ${Math.round(s % 60)}ث`;
+  };
+
+  function typedBlock(v) {
+    const t = v.typing;
+    const fields = (t.fields || []).map((f, i) => (f.value ? h('span', { class: 'typed-field' },
+      h('small', { text: `${TYPED_FIELDS[i][2]}: ` }), h('bdi', { text: f.value }), f.gone ? h('em', { text: ' (ما بقاش فالخانة)' }) : null) : null));
+    const counts = [`⌨️ ${t.letters} حرف`, t.deleted ? `⌫ ${t.deleted} مسح` : '', t.pasted ? `📋 ${t.pasted} لصق` : '',
+      t.filled ? `✨ ${t.filled} تعبئة تلقائية` : '', t.pages > 1 ? `🔄 حل الصفحة ${t.pages} مرات` : ''].filter(Boolean).join(' · ');
+    return h('div', { class: 'typed' },
+      h('div', { class: 'typed-fields' }, h('b', { text: '📝 شنو كتب:' }), ...fields),
+      h('div', { class: 'typed-foot' }, h('small', { class: 'muted', text: counts }),
+        h('button', { type: 'button', class: 'typed-play', icon: 'play', onclick: () => openReplay(v) }, 'شوف كيفاش كتب')));
+  }
+
+  async function openReplay(v) {
+    let timer = 0;
+    let playing = false;
+    const stop = () => { playing = false; clearTimeout(timer); };
+    const holder = h('div', { class: 'replay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'كيفاش كتب الفورم' });
+    const panel = h('div', { class: 'replay-panel' });
+    const onKey = (event) => { if (event.key === 'Escape') close(); };
+    const close = () => { stop(); holder.remove(); document.removeEventListener('keydown', onKey); };
+    const head = h('div', { class: 'replay-head' },
+      h('div', { class: 'grow' }, h('h2', { text: '⌨️ كيفاش كتب الفورم' }),
+        h('small', { text: `${v.ordered ? '✅ طلب' : '❌ ما طلبش'} · ${v.device}${v.product ? ` · ${v.product}` : ''}` })),
+      h('button', { type: 'button', class: 'icon-btn small', 'aria-label': 'سد', icon: 'close', onclick: () => close() }));
+    holder.addEventListener('click', (event) => { if (event.target === holder) close(); });
+    document.addEventListener('keydown', onKey);
+    panel.append(head, h('div', { class: 'spinner' }));
+    holder.append(panel);
+    document.body.append(holder);
+
+    let data;
+    try {
+      data = await api(`/typing?session=${encodeURIComponent(v.session)}&product=${encodeURIComponent(v.slug)}`);
+    } catch (error) {
+      panel.replaceChildren(head, h('p', { class: 'empty', text: error.message }));
+      return;
+    }
+
+    // every change becomes one "frame": the three fields after it, where the cursor is, what happened
+    const values = { n: '', p: '', a: '' };
+    const frames = [];
+    for (const [t, f, pos, del, ins, kind] of data.ops || []) {
+      const gap = frames.length ? t - frames[frames.length - 1].t : 0;
+      if (kind === 'r') {
+        values.n = ''; values.p = ''; values.a = '';
+        frames.push({ t, gap, f: '', caret: 0, values: { ...values }, kind: 'r', what: '🔄 حل الصفحة من جديد (الخانات خاويين)' });
+        continue;
+      }
+      if (!(f in values)) continue;
+      const before = values[f];
+      const at = Math.min(pos, before.length);
+      const removed = before.slice(at, at + del);
+      values[f] = before.slice(0, at) + ins + before.slice(at + del);
+      let what;
+      let type = 'i';
+      if (kind === 'p') what = `📋 لصق «${shown(ins)}»`;
+      else if (kind === 'f') what = `✨ تعبّات بوحدها «${shown(ins)}»`;
+      else if (ins && removed) what = `✏️ بدل «${shown(removed)}» بـ «${shown(ins)}»`;
+      else if (ins) what = `كتب «${shown(ins)}»`;
+      else { what = `⌫ مسح «${shown(removed)}»`; type = 'd'; }
+      frames.push({ t, gap, f, caret: at + ins.length, values: { ...values }, kind: type, what });
+    }
+    if (!frames.length) {
+      panel.replaceChildren(head, h('p', { class: 'empty', text: 'ما كاين حتى كتابة مسجلة لهاد الزيارة.' }));
+      return;
+    }
+
+    const typedLetters = frames.filter((x) => x.kind === 'i').length;
+    const erased = frames.filter((x) => x.kind === 'd').length;
+    const longest = frames.reduce((best, x, i) => (i && x.gap > best.gap ? { gap: x.gap, i } : best), { gap: 0, i: 0 });
+    const opened = (() => { try { return new Date(data.opened * 1000).toLocaleString('fr-MA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } })();
+    const summary = h('div', { class: 'replay-sum' },
+      opened ? h('span', { text: `🕒 ${opened}` }) : null,
+      h('span', { text: `🔢 ${frames.length} ضغطة` }),
+      h('span', { text: `⌨️ ${typedLetters} كتابة` }),
+      erased ? h('span', { text: `⌫ ${erased} مسح` }) : null,
+      h('span', { text: `⏱ من أول حرف لآخر حرف: ${seconds(frames[frames.length - 1].t - frames[0].t)}` }),
+      longest.gap >= 2000 ? h('span', { text: `⏳ أطول وقفة: ${seconds(longest.gap)} (قبل الضغطة ${longest.i + 1})` }) : null);
+
+    // the form, as the buyer saw it
+    const boxes = {};
+    const form = h('div', { class: 'replay-form' }, ...TYPED_FIELDS.map(([key, label]) => {
+      boxes[key] = h('div', { class: 'replay-box', dir: key === 'p' ? 'ltr' : 'auto' });
+      return h('div', { class: 'replay-field' }, h('label', { text: label }), boxes[key]);
+    }));
+    const now = h('div', { class: 'replay-now' });
+    const playBtn = h('button', { type: 'button', class: 'btn primary small' });
+    const slider = h('input', { type: 'range', min: '-1', max: String(frames.length - 1), step: '1', value: '-1', 'aria-label': 'الوقت' });
+    const clockText = h('span');
+    let speed = 1;
+    const speeds = h('div', { class: 'replay-speed' }, ...[1, 2, 4].map((n) => h('button', {
+      type: 'button', class: n === 1 ? 'on' : '', text: `${n}×`,
+      onclick: (event) => { speed = n; speeds.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === event.currentTarget)); }
+    })));
+    const skip = h('input', { type: 'checkbox', checked: true });
+    const rows = frames.map((x, i) => h('div', {
+      class: `replay-row${x.kind === 'd' ? ' del' : ''}${x.kind === 'r' ? ' reopen' : ''}`,
+      onclick: () => { stop(); show(i); }
+    },
+      h('span', { class: 'num', text: String(i + 1) }),
+      h('span', { text: x.f ? TYPED_FIELDS.find(([key]) => key === x.f)[2] : '—' }),
+      h('bdi', { class: 'what', text: x.what }),
+      h('span', { class: 'num', text: seconds(x.t) }),
+      h('span', { class: `num gap${x.gap >= 2000 ? ' long' : ''}`, text: i ? `+${seconds(x.gap)}` : '' })));
+    const list = h('div', { class: 'replay-list' },
+      h('div', { class: 'replay-row head' }, h('span', { text: '#' }), h('span', { text: 'الخانة' }), h('span', { text: 'شنو دار' }),
+        h('span', { text: 'الوقت' }), h('span', { text: 'الفرق' })),
+      ...rows);
+
+    let index = -1; // the change on screen (-1: nothing typed yet)
+    function show(i) {
+      index = i;
+      const x = frames[i];
+      const vals = x ? x.values : { n: '', p: '', a: '' };
+      TYPED_FIELDS.forEach(([key, label]) => {
+        const box = boxes[key];
+        const text = vals[key];
+        const active = x && x.f === key;
+        box.classList.toggle('on', !!active);
+        if (!text && !active) { box.replaceChildren(h('span', { class: 'ph', text: label })); return; }
+        const caret = active ? Math.min(x.caret, text.length) : text.length;
+        box.replaceChildren(text.slice(0, caret), active ? h('i', { class: 'replay-caret' }) : '', text.slice(caret));
+      });
+      now.className = `replay-now${x && x.kind === 'd' ? ' del' : ''}`;
+      now.replaceChildren(...(x ? [h('bdi', { text: x.what }), i ? h('small', { text: `  (+${seconds(x.gap)})` }) : ''] : [h('small', { text: '▶️ ضغط على «تشغيل»' })]));
+      slider.value = String(i);
+      clockText.textContent = `${seconds(x ? x.t - frames[0].t : 0)} / ${seconds(frames[frames.length - 1].t - frames[0].t)}`;
+      rows.forEach((row, n) => row.classList.toggle('on', n === i));
+      if (rows[i]) {
+        const top = rows[i].offsetTop; // the list is the rows' offsetParent (position: relative)
+        if (top < list.scrollTop + 30 || top > list.scrollTop + list.clientHeight - 30) list.scrollTop = top - list.clientHeight / 2;
+      }
+      playBtn.replaceChildren(icon(playing ? 'pause' : 'play'), playing ? 'وقف' : (i >= frames.length - 1 ? 'عاود من الأول' : 'تشغيل'));
+    }
+    function next() {
+      if (!playing) return;
+      if (index >= frames.length - 1) { playing = false; show(index); return; }
+      const gap = index < 0 ? 500 : frames[index + 1].gap;
+      let wait = gap / speed;
+      if (skip.checked && wait > 1500) {
+        wait = 1500; // a long pause is shortened, and said
+        now.replaceChildren(h('small', { text: `⏳ وقف ${seconds(gap)} بلا ما يكتب…` }));
+      }
+      timer = setTimeout(() => { show(index + 1); next(); }, Math.max(25, wait));
+    }
+    playBtn.addEventListener('click', () => {
+      if (playing) { stop(); show(index); return; }
+      if (index >= frames.length - 1) show(-1);
+      playing = true;
+      show(index);
+      next();
+    });
+    slider.addEventListener('input', () => { stop(); show(Number(slider.value)); });
+
+    panel.replaceChildren(head, summary, form, now,
+      h('div', { class: 'replay-controls' }, playBtn, speeds,
+        h('label', { class: 'replay-skip' }, skip, 'قصّر الوقفات الطويلة')),
+      h('div', { class: 'replay-bar' }, slider, clockText),
+      h('p', { class: 'hint', text: '👇 كل ضغطة بوحدها (ضغط على وحدة باش تشوف الفورم فديك اللحظة):' }),
+      list);
+    playing = true; // it starts by itself, like a video
+    show(-1);
+    next();
   }
 
   $('downloadCsvBtn').addEventListener('click', async () => {

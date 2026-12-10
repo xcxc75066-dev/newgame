@@ -443,43 +443,7 @@
     phone.addEventListener('input', () => step('typed_phone'));
     address.addEventListener('input', () => step('typed_address'));
 
-    // ⌨️ every change in the three fields, letter by letter (typing, deleting, pasting, the phone's
-    // suggestions), with the time it happened, so the CMS can replay it like a video. Even one letter
-    // typed before leaving is kept. Sent in small batches (every 2 s), and when the page is left.
-    const FIELDS = [['n', name], ['p', phone], ['a', address]];
-    const typing = { page: randomId(), ops: [], seq: 0, timer: 0, last: { n: '', p: '', a: '' } };
-    function sendTyping() {
-      clearTimeout(typing.timer);
-      typing.timer = 0;
-      while (typing.ops.length) {
-        try {
-          const id = ids();
-          const body = JSON.stringify({ v: id.v, s: id.s, pv: typing.page, product: pid, seq: typing.seq++, ops: typing.ops.splice(0, 300),
-            vals: FIELDS.map(([, input]) => input.value.slice(0, 300)), ...(ownerKey() ? { me: ownerKey() } : {}) });
-          if (!(navigator.sendBeacon && navigator.sendBeacon('/api/typing', new Blob([body], { type: 'application/json' })))) {
-            fetch('/api/typing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
-          }
-        } catch (_) { typing.ops = []; } // never breaks the page
-      }
-    }
-    FIELDS.forEach(([key, input]) => input.addEventListener('input', (event) => {
-      const before = typing.last[key];
-      const after = input.value;
-      if (before === after) return;
-      let start = 0;
-      while (start < before.length && start < after.length && before[start] === after[start]) start++;
-      let endBefore = before.length;
-      let endAfter = after.length;
-      while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) { endBefore--; endAfter--; }
-      const how = /^insertFrom(Paste|Drop)/.test(event.inputType || '') ? 'p'
-        : (!event.inputType || event.inputType === 'insertReplacementText') ? 'f' : '';
-      // [ms since the page opened, field, position, letters removed, letters added, p = pasted / f = filled by the phone]
-      typing.ops.push([Date.now() - pageOpened, key, start, endBefore - start, after.slice(start, endAfter), how]);
-      typing.last[key] = after;
-      if (!typing.timer) typing.timer = setTimeout(sendTyping, 2000);
-    }));
-
-    const formFilled = () => FIELDS.every(([, input]) => input.value.trim());
+    const formFilled = () => [name, phone, address].every((input) => input.value.trim());
     async function sendOrder() {
       if (sending || ordered) return ordered;
       error.textContent = '';
@@ -490,7 +454,6 @@
       if (!phone.value.trim()) { problems.push('اكتب رقم الهاتف'); phone.classList.add('bad'); }
       if (!address.value.trim()) { problems.push('اكتب المدينة والعنوان'); address.classList.add('bad'); }
       step('submit');
-      sendTyping();
       if (problems.length) { error.textContent = problems.join(' · '); step('form_error'); return false; }
       sending = true;
       submit.disabled = true;
@@ -554,6 +517,67 @@
     }).catch(() => {});
     refresh();
 
+    // ---------------- 🎥 the whole visit, recorded to be watched again in the CMS like a video: the page
+    // exactly as it was on the screen, every scroll, tap, swipe and letter typed (rrweb, /assets/rrweb).
+    // Sent in pieces: the whole page at once, then every 5 s, and when the page is left. Never on the
+    // owner's phones. It never slows down or breaks the page: any problem and it simply stops.
+    const rec = { page: randomId(), seq: 0, buf: [], size: 0, timer: 0, who: null };
+    function sendRec(leaving) {
+      clearTimeout(rec.timer);
+      rec.timer = 0;
+      // when the page closes, a phone sends only about 64 KB: small pieces then
+      const most = leaving ? 30000 : 300000;
+      while (rec.buf.length && rec.who) {
+        let n = 0;
+        let size = 0;
+        while (n < rec.buf.length && (!n || size + rec.buf[n].length <= most)) size += rec.buf[n++].length;
+        const events = rec.buf.splice(0, n);
+        rec.size -= size;
+        const body = `{"v":${JSON.stringify(rec.who.v)},"s":${JSON.stringify(rec.who.s)},"pv":${JSON.stringify(rec.page)},`
+          + `"product":${JSON.stringify(pid)},"seq":${rec.seq++},"events":[${events.join(',')}]}`;
+        try {
+          if (leaving && navigator.sendBeacon && navigator.sendBeacon('/api/rec', new Blob([body], { type: 'application/json' }))) continue;
+          fetch('/api/rec', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 30000 }).catch(() => {});
+        } catch (_) { /* never breaks the page */ }
+      }
+    }
+    function startRec() {
+      if (ownerKey() || !window.rrwebRecord) return;
+      rec.who = ids(); // one visit for the whole recording of this page
+      try {
+        window.rrwebRecord.record({
+          emit(event) {
+            const text = JSON.stringify(event);
+            rec.buf.push(text);
+            rec.size += text.length;
+            if (event.type === 2 || rec.size > 200000) sendRec(false); // 2 = the whole page: sent at once
+            else if (!rec.timer) rec.timer = setTimeout(() => sendRec(false), 5000);
+          },
+          recordAfter: 'DOMContentLoaded',
+          slimDOMOptions: 'all',
+          sampling: { mousemove: 20, scroll: 50 }, // a finger or a scroll: a position every 20 / 50 ms
+          maskAllInputs: false,
+          recordCanvas: false,
+          collectFonts: false,
+          inlineImages: false
+        });
+      } catch (_) { rec.buf = []; rec.who = null; return; }
+      // a swipe that scrolls the page never sends "finger up" to the recorder (the browser cancels
+      // it): told here when the finger leaves the screen, so the video does not keep the finger on
+      let swiping = false;
+      addEventListener('pointercancel', (event) => { if (event.pointerType === 'touch') swiping = true; }, true);
+      addEventListener('touchend', () => {
+        if (!swiping) return;
+        swiping = false;
+        document.dispatchEvent(new Event('touchcancel'));
+      }, { capture: true, passive: true });
+    }
+    if (!ownerKey()) {
+      const lib = el('script', { src: '/assets/rrweb/record.min.js?v=2.2.2', async: true });
+      lib.addEventListener('load', startRec);
+      document.head.append(lib);
+    }
+
     // ---------------- statistics: the visit, the product, the time on it
     amaniPixel('ViewContent', { id: pid, name: product.title, mad: unit() }, 'view');
     track('product_view', { product: pid }); // also records the visit when the session is new
@@ -582,8 +606,8 @@
       const seconds = Math.round(ms / 1000) - sent;
       if (seconds >= 2) { track('product_time', { product: pid, num: Math.min(seconds, 600), value: String(Math.min(seen, 20)) }); sent += seconds; }
     };
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flush(); sendTyping(); } else since = Date.now(); });
-    window.addEventListener('pagehide', () => { flush(); sendTyping(); if (!ordered) step('left'); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flush(); sendRec(true); } else since = Date.now(); });
+    window.addEventListener('pagehide', () => { flush(); sendRec(true); if (!ordered) step('left'); });
 
     // ---------------- back from an ad: one short question (10 s or more, no order), then the shop
     const openedAt = Date.now();

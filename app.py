@@ -60,6 +60,7 @@ from cms_backend import CmsError, CmsService  # noqa: E402
 import product_inbox  # noqa: E402
 from assistant import ProductAssistant  # noqa: E402
 from product_inbox import ProductInbox  # noqa: E402
+from replay import ReplayStore  # noqa: E402
 from ai_writer import AiWriter  # noqa: E402
 from translator import LANGUAGES as SHOP_LANGUAGES, Translator  # noqa: E402
 
@@ -1194,8 +1195,10 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self._write_body(body)
 
-    def _send_cms(self, status: int, payload: dict[str, Any], cookie: str | None = None) -> None:
-        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    def _send_cms(self, status: int, payload: dict[str, Any] | bytes, cookie: str | None = None) -> None:
+        # bytes: JSON already written (a visit video, joined from its stored pieces)
+        body = payload if isinstance(payload, bytes) else json.dumps(
+            payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -1270,6 +1273,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                 self._read_json()  # read the (empty) body so the next request on this connection is clean
                 removed = self.server.analytics.reset()
                 orders = self.server.store.delete_all_orders()
+                self.server.replays.clear()  # 🎥 the visit videos too
                 self._send_cms(HTTPStatus.OK, {"ok": True, "removed": removed, "orders": orders})
                 return
             if path == "/api/cms/assistant/conversations" and method == "GET":
@@ -1344,7 +1348,8 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     self._write_body(body)
                     return
                 picked = (query.get("product") or [""])[0][:160]
-                overview = self.server.analytics.overview(start, end, picked, with_typing=True)
+                overview = self.server.analytics.overview(start, end, picked)
+                self.server.replays.mark(overview.get("journey"))  # 🎥 on the visits that have a video
                 titles = {str(p.get("pro-id123") or ""): str(p.get("title") or "")
                           for p in self.server.analytics.products_reader()}
                 with sqlite3.connect(self.server.config.db_path) as connection:
@@ -1360,13 +1365,13 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     "telegram": self.server.analytics.telegram_configured(),
                 })
                 return
-            if path == "/api/cms/typing" and method == "GET":
-                # ⌨️ one visit's typing in the order form, for the replay (▶️ on a visit card)
-                log = self.server.analytics.typing_log(
+            if path == "/api/cms/replay" and method == "GET":
+                # 🎥 one visit of the ad page, to watch like a video (🎥 on a visit card)
+                video = self.server.replays.visit(
                     (query.get("session") or [""])[0][:64], (query.get("product") or [""])[0][:160])
-                if log is None:
-                    raise CmsError(404, "ما كاين حتى كتابة مسجلة لهاد الزيارة.")
-                self._send_cms(HTTPStatus.OK, {"ok": True, **log})
+                if video is None:
+                    raise CmsError(404, "ما كاين حتى فيديو لهاد الزيارة.")
+                self._send_cms(HTTPStatus.OK, video)
                 return
             if path == "/api/cms/dashboard" and method == "GET":
                 self._send_cms(HTTPStatus.OK, {
@@ -1708,10 +1713,13 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             return
-        if path == "/api/typing":
-            # ⌨️ the order form of the ad page, letter by letter (only the CMS can read it). Always 204.
+        if path == "/api/rec":
+            # 🎥 a piece of a visit's video (the ad page), watched only in the CMS. Always 204:
+            # never tell a client whether it was kept (bad or excessive pieces are dropped).
             try:
-                self.server.analytics.record_typing(self._read_json(), self._get_client_ip())
+                payload = self._read_json()
+                if not self.server.analytics.ignored(payload.get("v"), payload.get("me")):
+                    self.server.replays.add(payload, self._get_client_ip())
             except (OrderValidationError, sqlite3.Error):
                 pass
             self.send_response(HTTPStatus.NO_CONTENT)
@@ -1750,12 +1758,17 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             if result is None:
                 self._send_error(HTTPStatus.BAD_REQUEST, "This link has expired. Open it again from the CMS.")
             else:
+                if result.get("ignored"):
+                    try:
+                        self.server.replays.forget(payload.get("v"))  # its earlier visit videos go too
+                    except sqlite3.Error:
+                        LOGGER.exception("Could not remove the owner's visit videos")
                 self._send_json({"ok": True, **result})
             return
         if path == "/api/intake/product":
             self._handle_intake()
             return
-        if path == "/api/product-clicks":
+        if path in {"/api/product-clicks", "/api/typing"}:
             # Old pages still in visitors' browsers: accept and ignore.
             self.send_response(HTTPStatus.NO_CONTENT)
             self.end_headers()
@@ -1868,6 +1881,7 @@ class AmaniHTTPServer(ThreadingHTTPServer):
         self.inbox.ai = self.ai  # new inbox cards get their name from the photo
         self.translator = Translator(self.cms.content, self.ai)  # shop texts in ar / fr / en
         self.assistant = ProductAssistant(config.db_path)  # 💬 "ask any question" on the ad page (OpenRouter)
+        self.replays = ReplayStore(config.db_path.with_name("replays.sqlite3"))  # 🎥 visit videos (CMS only)
         super().__init__((config.host, config.port), AmaniRequestHandler)
 
 

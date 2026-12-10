@@ -2,8 +2,10 @@
 Amani Market - private shop statistics and Telegram reports (standard library only).
 
 Visitors are anonymous: the browser keeps a random visitor id and a session id.
-No IP address, name or phone of a visitor is stored (the IP is only used, as a
-daily-salted hash, to stop people from inflating the numbers).
+No IP address is stored (the IP is only used, as a daily-salted hash, to stop
+people from inflating the numbers). The one exception to "no name or phone":
+what is typed in the order form of the ad page (the `typing` table), kept 31 days
+and shown only in the CMS, never in a public answer or a Telegram report.
 
 Reports go to the shop owner's Telegram:
 * every 6 hours (00:00, 06:00, 12:00, 18:00 Morocco time): summary + CSV
@@ -51,9 +53,13 @@ STEPS = {
     "scroll_25": "هبط 25٪", "photo_2": "شاف الصورة 2", "scroll_50": "هبط 50٪", "photos_all": "شاف كاع التصاور",
     "scroll_75": "هبط 75٪", "scroll_100": "وصل للتحت", "top_button": "ضغط «اطلب الآن» الفوقاني",
     "sticky_button": "ضغط الزر اللاصق", "form_seen": "شاف الفورم", "option": "ختار مقاس/لون", "quantity": "بدل الكمية",
-    "typed_name": "كتب الاسم", "typed_phone": "كتب الهاتف", "typed_address": "كتب العنوان", "submit": "ضغط «تأكيد الطلب»",
+    "typed_name": "كتب الاسم", "typed_phone": "كتب الهاتف", "typed_address": "كتب العنوان",
+    # 🔔 the "not sent yet" window: sending from it comes before the order; it shows after "back"
+    "exit_send": "🔔 ضغط «إرسال الطلب الآن»", "submit": "ضغط «تأكيد الطلب»",
     "form_error": "غلط فالفورم", "send_failed": "الإرسال فشل", "order": "✅ الطلب تسجل",
-    "faq": "حل الأسئلة", "whatsapp": "ضغط واتساب", "back": "ضغط رجوع", "left": "خرج من الصفحة",
+    "faq": "حل الأسئلة", "whatsapp": "ضغط واتساب", "back": "ضغط رجوع",
+    "exit_shown": "🔔 طلعات ليه «ما زال ما صيفطتيش الطلب»", "exit_close": "🔔 سد النافذة (×)",
+    "left": "خرج من الصفحة",
     "wa_form": "📱 زر واتساب تحت الفورم", "wa_float": "📱 أيقونة واتساب الثابتة",
     "wa_confirm": "📱 أكد وخرج للواتساب", "wa_cancel": "📱 رجع للصفحة (ما خرجش)",
     "ask": "💬 سول المساعد",
@@ -82,6 +88,17 @@ CAMPAIGN_PATTERN = re.compile(r"^[\w .+-]{1,60}$", re.UNICODE)
 SIX_HOUR_SLOTS = (0, 6, 12, 18)
 DAILY_REPORT_HOUR = 21
 MAX_EVENTS_PER_MINUTE = 120  # per IP; many phones share one IP on mobile networks
+# ⌨️ The order form of the ad page, letter by letter (name, phone, address), for the CMS replay.
+# It holds what people typed (personal data): never in a public answer or a report, deleted after 31 days.
+TYPING_FIELDS = ("n", "p", "a")  # name, phone, address
+TYPING_KINDS = frozenset({"", "p", "f"})  # typed / pasted / filled by the phone (autofill, suggestion)
+MAX_TYPING_OPS = 300  # changes in one batch
+MAX_TYPING_TEXT = 300  # letters added by one change (a paste)
+MAX_TYPING_BATCHES = 400  # batches kept for one visit
+MAX_TYPING_BYTES = 200_000  # bytes kept for one visit
+MAX_TYPING_PER_MINUTE = 60  # batches per IP (one every 2 s while typing)
+TYPING_KEEP_SECONDS = 31 * 86400
+PRODUCT_SLUG = re.compile(r"^[A-Za-z0-9_-]{1,160}$")
 PRODUCT_VIEW_DEDUP_SECONDS = 600
 
 SOURCE_LABELS = {
@@ -146,6 +163,8 @@ def _city_of(address: str) -> str:
 
 def _phone_key(phone: str) -> str:
     digits = re.sub(r"\D", "", str(phone or ""))
+    if not digits:  # any phone is taken now: one without digits is only the same as itself
+        return " ".join(str(phone or "").split()).casefold()
     if digits.startswith("00"):
         digits = digits[2:]
     if digits.startswith("212"):
@@ -250,11 +269,30 @@ class Analytics:
                 CREATE TABLE IF NOT EXISTS report_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS owner_devices (visitor TEXT PRIMARY KEY, added REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS owner_tokens (token TEXT PRIMARY KEY, added REAL NOT NULL);
+                -- ⌨️ the order form letter by letter: one row per small batch sent by the page
+                -- ops = [[ms since the page opened, field n/p/a, position, letters removed, letters added, kind]]
+                -- vals = [name, phone, address] when the batch was sent
+                CREATE TABLE IF NOT EXISTS typing (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    visitor TEXT NOT NULL,
+                    session TEXT NOT NULL,
+                    product TEXT NOT NULL,
+                    page TEXT NOT NULL DEFAULT '',
+                    seq INTEGER NOT NULL DEFAULT 0,
+                    ops TEXT NOT NULL,
+                    vals TEXT NOT NULL,
+                    size INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_typing_visit ON typing(session, product);
+                CREATE INDEX IF NOT EXISTS idx_typing_ts ON typing(ts);
                 """
             )
             self._owners = {row[0] for row in connection.execute("SELECT visitor FROM owner_devices")}
             self._tokens = {row[0] for row in connection.execute("SELECT token FROM owner_tokens")}
         self._owner_codes: dict[str, tuple[bool, float]] = {}
+        self._typing_rate: dict[str, list[float]] = {}
+        self._typing_cleaned = 0.0
 
     # ------------------------------------------------- the owner's own devices
     def owner_code(self, on: bool) -> str:
@@ -286,6 +324,7 @@ class Analytics:
                 token = "".join(secrets.choice(OWNER_TOKEN_LETTERS) for _ in range(20))
                 connection.execute("INSERT INTO owner_tokens (token, added) VALUES (?, ?)", (token, time.time()))
                 removed = connection.execute("DELETE FROM events WHERE visitor = ?", (visitor,)).rowcount
+                connection.execute("DELETE FROM typing WHERE visitor = ?", (visitor,))
             else:
                 if OWNER_TOKEN_PATTERN.fullmatch(token):
                     connection.execute("DELETE FROM owner_tokens WHERE token = ?", (token,))
@@ -305,9 +344,10 @@ class Analytics:
         return bool(OWNER_TOKEN_PATTERN.fullmatch(token)) and token in self._tokens
 
     def reset(self) -> int:
-        """🗑 Start the statistics from zero: every visit, view and click is removed."""
+        """🗑 Start the statistics from zero: every visit, view and click is removed (and the typing)."""
         with self._connect() as connection:
             removed = connection.execute("DELETE FROM events").rowcount
+            connection.execute("DELETE FROM typing")
         with self._lock:
             self._rank_cache = (0.0, [])
             self._recent_views.clear()
@@ -413,6 +453,144 @@ class Analytics:
                  source, campaign[:60], device, ip_hash),
             )
         return True
+
+    def record_typing(self, payload: Any, client_ip: str) -> bool:
+        """⌨️ A small batch of changes in the order form of the ad page (typing, deleting, pasting),
+        each with its time, for the replay in the CMS. Bad or excessive batches are dropped quietly."""
+        if not isinstance(payload, dict):
+            return False
+        visitor, session = str(payload.get("v") or ""), str(payload.get("s") or "")
+        page, product = str(payload.get("pv") or ""), str(payload.get("product") or "").strip()
+        if not (ID_PATTERN.fullmatch(visitor) and ID_PATTERN.fullmatch(session) and ID_PATTERN.fullmatch(page)
+                and PRODUCT_SLUG.fullmatch(product)):
+            return False
+        if visitor in self._owners or self.is_owner(payload.get("me")):
+            return False  # the shop owner's own device
+        seq, raw_ops = payload.get("seq"), payload.get("ops")
+        if not isinstance(seq, int) or isinstance(seq, bool) or not 0 <= seq <= 100_000:
+            return False
+        if not isinstance(raw_ops, list) or not 0 < len(raw_ops) <= MAX_TYPING_OPS:
+            return False
+        ops = []
+        for op in raw_ops:
+            if not isinstance(op, list) or len(op) != 6:
+                continue
+            at, field, position, removed, added, kind = op
+            if any(not isinstance(n, int) or isinstance(n, bool) for n in (at, position, removed)):
+                continue
+            if field not in TYPING_FIELDS or kind not in TYPING_KINDS or not isinstance(added, str):
+                continue
+            if not (0 <= at <= 86_400_000 and 0 <= position <= 1000 and 0 <= removed <= 1000):
+                continue
+            if len(added) > MAX_TYPING_TEXT or not (removed or added):
+                continue
+            ops.append([at, field, position, removed, added, kind])
+        if not ops:
+            return False
+        vals = payload.get("vals")
+        vals = [v[:MAX_TYPING_TEXT] if isinstance(v, str) else "" for v in vals[:3]] if isinstance(vals, list) else []
+        vals += [""] * (3 - len(vals))
+        ops_json = json.dumps(ops, ensure_ascii=False, separators=(",", ":"))
+        vals_json = json.dumps(vals, ensure_ascii=False, separators=(",", ":"))
+        size = len(ops_json.encode("utf-8")) + len(vals_json.encode("utf-8"))
+        now = time.time()
+        with self._lock:
+            ip_hash = self._ip_hash(client_ip)
+            recent = [t for t in self._typing_rate.get(ip_hash, []) if now - t < 60]
+            if len(recent) >= MAX_TYPING_PER_MINUTE:
+                return False
+            recent.append(now)
+            self._typing_rate[ip_hash] = recent
+            if len(self._typing_rate) > 20_000:
+                self._typing_rate.clear()
+            clean = now - self._typing_cleaned > 3600
+            if clean:
+                self._typing_cleaned = now
+        with self._connect() as connection:
+            batches, used = connection.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM typing WHERE session = ? AND product = ?",
+                (session, product)).fetchone()
+            if batches >= MAX_TYPING_BATCHES or used + size > MAX_TYPING_BYTES:
+                return False
+            connection.execute(
+                "INSERT INTO typing (ts, visitor, session, product, page, seq, ops, vals, size)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (now, visitor, session, product, page, seq, ops_json, vals_json, size))
+            if clean:  # what people typed is personal: nothing older than 31 days is kept
+                connection.execute("DELETE FROM typing WHERE ts < ?", (now - TYPING_KEEP_SECONDS,))
+        return True
+
+    def typing_log(self, session: Any, product: Any) -> dict[str, Any] | None:
+        """⌨️ Everything one visit typed in the order form, change by change, for the CMS replay.
+        Times are in ms from the first opening of the page; each new opening of the page starts
+        again from empty fields (a change of kind "r")."""
+        session, product = str(session or ""), str(product or "")
+        if not ID_PATTERN.fullmatch(session) or not PRODUCT_SLUG.fullmatch(product):
+            return None
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT ts, page, seq, ops, vals FROM typing WHERE session = ? AND product = ? ORDER BY id",
+                (session, product)).fetchall()
+        pages: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            try:
+                ops, vals = json.loads(row["ops"]), json.loads(row["vals"])
+            except (TypeError, ValueError):
+                continue
+            page = pages.setdefault(row["page"], {"batches": [], "opened": row["ts"]})
+            page["batches"].append((row["seq"], ops, vals))
+            if ops:  # the page opened about (the time of the last change) before the batch arrived
+                page["opened"] = min(page["opened"], row["ts"] - max(op[0] for op in ops) / 1000)
+        if not pages:
+            return None
+        opened = sorted(pages.values(), key=lambda page: page["opened"])
+        first = opened[0]["opened"]
+        out: list[list[Any]] = []
+        vals: list[str] = ["", "", ""]
+        for index, page in enumerate(opened):
+            batches = sorted(page["batches"], key=lambda batch: batch[0])
+            changes = sorted((op for _, ops, _ in batches for op in ops), key=lambda op: op[0])
+            shift = round((page["opened"] - first) * 1000)
+            if index:
+                shift = max(shift, out[-1][0] if out else 0)  # never before the end of the last opening
+                out.append([shift, "", 0, 0, "", "r"])
+            out.extend([shift + op[0], *op[1:]] for op in changes)
+            vals = batches[-1][2]
+        return {"opened": first, "ops": out, "vals": vals, "pages": len(opened)}
+
+    def _typing_by_visit(self, connection: sqlite3.Connection, t0: float, t1: float) -> dict[tuple[str, str], dict[str, Any]]:
+        """⌨️ For the visit cards in the CMS: what each visit typed in the order form, in short."""
+        found: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in connection.execute(
+                "SELECT session, product, page, ops, vals FROM typing WHERE ts >= ? AND ts < ? ORDER BY id",
+                (t0 - 3600, t1 + 3600)):
+            try:
+                ops, vals = json.loads(row["ops"]), json.loads(row["vals"])
+            except (TypeError, ValueError):
+                continue
+            item = found.setdefault((row["session"], row["product"]), {
+                "letters": 0, "deleted": 0, "pasted": 0, "filled": 0, "pages": set(),
+                "now": ["", "", ""], "seen": ["", "", ""]})
+            item["pages"].add(row["page"])
+            for op in ops:
+                item["deleted"] += op[3]
+                if op[5] == "p":
+                    item["pasted"] += 1
+                elif op[5] == "f":
+                    item["filled"] += 1
+                else:
+                    item["letters"] += len(op[4])
+            item["now"] = [str(v) for v in vals[:3]]
+            for index, value in enumerate(item["now"]):
+                if value.strip():
+                    item["seen"][index] = value
+        return {key: {
+            # what is in each field at the end; when it was emptied, what was there before (gone = True)
+            "fields": [{"value": now if now.strip() else seen, "gone": not now.strip() and bool(seen.strip())}
+                       for now, seen in zip(item["now"], item["seen"])],
+            "letters": item["letters"], "deleted": item["deleted"], "pasted": item["pasted"],
+            "filled": item["filled"], "pages": len(item["pages"]),
+        } for key, item in found.items()}
 
     def product_ranking(self) -> list[str]:
         """Most viewed products of the last 30 days, best first. No numbers are given out."""
@@ -553,9 +731,10 @@ class Analytics:
             ])
         return "﻿".encode("utf-8") + out.getvalue().encode("utf-8")  # BOM: Excel reads Arabic
 
-    def _journey(self, connection: sqlite3.Connection, t0: float, t1: float, product: str = "") -> dict[str, Any]:
+    def _journey(self, connection: sqlite3.Connection, t0: float, t1: float, product: str = "",
+                 with_typing: bool = False) -> dict[str, Any]:
         """🧭 The ad page, step by step: how many reached each step, after how long, where they
-        stopped, and the last visits one by one."""
+        stopped, and the last visits one by one (with what they typed in the form: CMS only)."""
         rows = connection.execute(
             "SELECT session, product, value, num, ts, device FROM events WHERE type = 'step' AND ts >= ? AND ts < ?"
             + (" AND product = ?" if product else "") + " ORDER BY ts",
@@ -569,6 +748,10 @@ class Analytics:
             v = visits.setdefault((r["session"], r["product"]), {"steps": {}, "start": r["ts"], "device": r["device"],
                                                                  "product": r["product"], "session": r["session"]})
             v["steps"].setdefault(r["value"], r["num"] if r["num"] is not None else 0)
+        if with_typing:
+            typing = self._typing_by_visit(connection, t0, t1)
+            for v in visits.values():
+                v["typing"] = typing.get((v["session"], v["product"]))
         titles = {str(p.get("pro-id123") or ""): str(p.get("title") or "") for p in self.products_reader()}
         all_visits = [v for v in visits.values() if "open" in v["steps"]] or list(visits.values())
         result = self._journey_summary(all_visits, sources, titles)
@@ -610,6 +793,8 @@ class Analytics:
                 "source": SOURCE_LABELS.get(sources.get(v["session"]) or "direct", ""),
                 "device": DEVICE_LABELS.get(v["device"] or "mobile", ""),
                 "ordered": "order" in v["steps"],
+                "session": v["session"], "slug": v["product"],
+                **({"typing": v["typing"]} if v.get("typing") else {}),
                 "path": [{"label": STEPS[k], "s": sec} for k, sec in sorted(v["steps"].items(), key=lambda kv: (kv[1], order.index(kv[0])))],
             } for v in sorted(opened, key=lambda v: -v["start"])[:25]],
         }
@@ -658,7 +843,7 @@ class Analytics:
                 key=lambda r: -r["shown"])[:10],
         }
 
-    def overview(self, start: datetime, end: datetime, product: str = "") -> dict[str, Any]:
+    def overview(self, start: datetime, end: datetime, product: str = "", with_typing: bool = False) -> dict[str, Any]:
         """Everything the daily report and the CMS statistics tab show.
         With `product` (its pro-id123): only the visits that opened that product, and only the
         orders that contain it, so two ads are never mixed."""
@@ -729,7 +914,7 @@ class Analytics:
                 "by_language": dict(Counter(chosen.values())),
             }
             survey = self._survey(connection, t0, t1, product)
-            journey = self._journey(connection, t0, t1, product)
+            journey = self._journey(connection, t0, t1, product, with_typing)
             searches = Counter()
             empty_searches = Counter()
             for row in connection.execute(

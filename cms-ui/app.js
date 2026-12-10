@@ -2359,6 +2359,9 @@
         root: stage,
         skipInactive: true,
         showWarning: false,
+        // the page moves only as the recording says (the phone's own scroll corrections are in it):
+        // no extra correction here when a part of the page finishes loading in the player
+        insertStyleRules: ['* { overflow-anchor: none !important; }'],
         mouseTail: { duration: 900, lineCap: 'round', lineWidth: 6, strokeStyle: SWIPE }
       });
       total = replayer.getMetaData().totalTime;

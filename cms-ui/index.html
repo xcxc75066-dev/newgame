@@ -66,6 +66,7 @@
       <section id="tab-orders" class="panel" hidden>
         <header class="page-head">
           <h1 class="page-title">الطلبات</h1>
+          <button class="icon-btn" id="ameexRefresh" type="button" aria-label="حالة الكوليات من AMEEX" title="حالة الكوليات من AMEEX" data-icon="truck" hidden></button>
           <button class="icon-btn" id="refreshOrders" type="button" aria-label="تحديث" data-icon="refresh"></button>
         </header>
         <div class="chips scroll-x" id="orderStages" role="group" aria-label="مراحل الطلب"></div>
@@ -115,6 +116,7 @@
       <section id="tab-more" class="panel" hidden>
         <header class="page-head"><h1 class="page-title">المزيد</h1></header>
         <div class="menu-list">
+          <button type="button" class="menu-item" data-go="ameex"><span data-icon="truck"></span><b>🚚 AMEEX (التوصيل)</b><small>ربط AMEEX: صيفط الطلبات وتبع الكولي بوحدو</small></button>
           <button type="button" class="menu-item" data-go="inbox"><span data-icon="inbox"></span><b>📥 الوارد</b><small>المنتجات الجداد من القنوات: فحص وزيد</small></button>
           <button type="button" class="menu-item" data-go="banners"><span data-icon="camera"></span><b>🖼 البانر</b><small>الصور العريضة الفوق: الرئيسية وكل تصنيف</small></button>
           <button type="button" class="menu-item" data-go="types"><span data-icon="tag"></span><b>🏷 الأنواع</b><small>أنواع المنتوجات (للمنتوجات المشابهة)</small></button>
@@ -130,6 +132,15 @@
           <button type="button" class="menu-item" id="themeToggle"><span data-icon="moon" id="themeIcon"></span><b id="themeLabel">الوضع الفاتح</b><small>بدّل بين الليل والنهار</small></button>
           <button type="button" class="menu-item danger" id="logoutBtn"><span data-icon="logout"></span><b>خروج</b><small>سد الجلسة على هاد الجهاز</small></button>
         </div>
+      </section>
+
+      <!-- 🚚 AMEEX: the delivery company, connected (ameex.py) -->
+      <section id="tab-ameex" class="panel" hidden>
+        <header class="page-head">
+          <button type="button" class="icon-btn" data-go="more" aria-label="رجوع" data-icon="back"></button>
+          <h1 class="page-title grow">🚚 AMEEX</h1>
+        </header>
+        <div id="ameexBody"><div class="spinner"></div></div>
       </section>
 
       <!-- Banners: the wide pictures on top of the shop -->

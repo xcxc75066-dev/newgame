@@ -53,6 +53,7 @@
     box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
     tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    truck: '<path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',
     dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
     bag: '<path d="M6 8h12l-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
@@ -315,10 +316,10 @@
   $('shopLink').querySelector('small').textContent = shopBase().replace(/^https?:\/\//, '');
 
   // ---------------------------------------------------------------- navigation
-  const VIEWS = ['home', 'orders', 'products', 'stats', 'more', 'categories', 'history', 'inbox', 'banners', 'types', 'chats'];
+  const VIEWS = ['home', 'orders', 'products', 'stats', 'more', 'categories', 'history', 'inbox', 'banners', 'types', 'chats', 'ameex'];
   function switchTab(name) {
     state.tab = name;
-    const navName = ['categories', 'history', 'banners', 'types', 'chats'].includes(name) ? 'more' : name === 'inbox' ? 'products' : name;
+    const navName = ['categories', 'history', 'banners', 'types', 'chats', 'ameex'].includes(name) ? 'more' : name === 'inbox' ? 'products' : name;
     document.querySelectorAll('#navTabs button[data-tab]').forEach((button) => {
       const active = button.dataset.tab === navName;
       button.classList.toggle('active', active);
@@ -336,6 +337,7 @@
     if (name === 'banners') loadBanners();
     if (name === 'types') renderTypesTab();
     if (name === 'chats') loadChats();
+    if (name === 'ameex') loadAmeexTab();
   }
 
   // ---------------------------------------------------------- 💬 customers' chats with the assistant
@@ -1669,6 +1671,7 @@
     if (state.orders.status) params.set('status', state.orders.status);
     renderStages();
     if (reset) $('orderList').replaceChildren(h('div', { class: 'spinner' }));
+    if (reset) loadAmeexSummary();
     try {
       const data = await api(`/orders?${params}`);
       state.orders.items.push(...data.orders);
@@ -1780,6 +1783,7 @@
             h('span', { text: money(item.line_total) }));
         })),
         h('div', { class: 'order-address' }, icon('pin'), h('span', { text: order.customer.address })),
+        ameexLine(order),
         h('div', { class: 'order-actions' },
           next ? h('button', { type: 'button', class: 'btn primary', icon: 'check', onclick: () => changeStatus(order, next[0]) }, next[1]) : null,
           h('a', { class: 'icon-btn', href: `tel:${order.customer.phone.replace(/[^0-9+]/g, '')}`, 'aria-label': `عيط لـ ${order.customer.phone}`, title: order.customer.phone, icon: 'phone' }),
@@ -1787,6 +1791,190 @@
           select)
       );
     }));
+  }
+
+  // ----------------------------------------------------------------- 🚚 AMEEX
+  // A confirmed order goes to AMEEX in one tap (ameex.py): the tracking code comes back and is kept
+  // on the order; the parcel's status then follows by itself (AMEEX's webhook + a refresh now and then).
+  let ameexInfo = null;
+  let ameexCities = null;
+  async function loadAmeexSummary() {
+    try { ameexInfo = await api('/ameex'); } catch (_) { ameexInfo = null; }
+    $('ameexRefresh').hidden = !(ameexInfo && ameexInfo.configured);
+    if (state.tab === 'orders' && state.orders.items.length) renderOrders();
+  }
+  $('ameexRefresh').addEventListener('click', async () => {
+    $('ameexRefresh').disabled = true;
+    try {
+      const data = await api('/ameex/refresh', { method: 'POST', body: {} });
+      toast(data.updated ? `تبدلات الحالة ديال ${data.updated} كولي ✓` : 'ما تبدل والو فالكوليات', 'success');
+      if (data.updated) loadOrders(true);
+    } catch (error) { toast(error.message, 'error'); }
+    finally { $('ameexRefresh').disabled = false; }
+  });
+
+  function ameexLine(order) {
+    const parcel = order.ameex;
+    if (parcel) {
+      const pill = h('span', { class: 'ameex-status', text: parcel.name || parcel.status });
+      if (parcel.color) pill.style.setProperty('--st', parcel.color);
+      return h('div', { class: 'ameex-line' }, icon('truck'),
+        h('b', { class: 'ameex-code', text: parcel.code }), pill,
+        parcel.city ? h('small', { text: parcel.city }) : null,
+        h('button', { type: 'button', class: 'icon-btn small', 'aria-label': 'نسخ رقم التتبع', title: 'نسخ رقم التتبع', icon: 'copy',
+          onclick: async () => {
+            try { await navigator.clipboard.writeText(parcel.code); toast('تنسخ رقم التتبع ✓', 'success'); }
+            catch (_) { toast(parcel.code, 'success'); }
+          } }));
+    }
+    if (!ameexInfo || !ameexInfo.configured || !['pending', 'confirmed', 'processing'].includes(order.status)) return null;
+    return h('button', { type: 'button', class: 'btn secondary block ameex-send', icon: 'truck', onclick: () => openAmeexSend(order) },
+      ameexInfo.mode === 'test' ? 'صيفط لـ AMEEX (تجربة)' : 'صيفط لـ AMEEX');
+  }
+
+  // the city written by the buyer (often in Arabic) → AMEEX's list
+  const CITY_WORDS = {
+    'الدار البيضاء': 'Casablanca', 'البيضاء': 'Casablanca', 'كازا': 'Casablanca', 'كازابلانكا': 'Casablanca', 'casa': 'Casablanca',
+    'الرباط': 'Rabat', 'سلا': 'Sale', 'تمارة': 'Temara', 'القنيطرة': 'Kenitra', 'المحمدية': 'Mohammedia',
+    'الجديدة': 'El Jadida', 'ازمور': 'Azemmour', 'أزمور': 'Azemmour', 'مراكش': 'Marrakech', 'فاس': 'Fes', 'مكناس': 'Meknes',
+    'طنجة': 'Tanger', 'تطوان': 'Tetouan', 'أكادير': 'Agadir', 'اكادير': 'Agadir', 'وجدة': 'Oujda', 'الناظور': 'Nador',
+    'آسفي': 'Safi', 'اسفي': 'Safi', 'بني ملال': 'Beni Mellal', 'خريبكة': 'Khouribga', 'سطات': 'Settat', 'برشيد': 'Berrechid',
+    'العرائش': 'Larache', 'القصر الكبير': 'Ksar El Kebir', 'الحسيمة': 'Al Hoceima', 'تازة': 'Taza', 'الصويرة': 'Essaouira',
+    'ورزازات': 'Ouarzazate', 'الراشيدية': 'Errachidia', 'العيون': 'Laayoune', 'الداخلة': 'Dakhla', 'كلميم': 'Guelmim',
+    'تيزنيت': 'Tiznit', 'تارودانت': 'Taroudant', 'إنزكان': 'Inezgane', 'انزكان': 'Inezgane', 'الفقيه بن صالح': 'Fquih Ben Salah',
+    'خنيفرة': 'Khenifra', 'إفران': 'Ifrane', 'ايفران': 'Ifrane', 'سيدي قاسم': 'Sidi Kacem', 'سيدي سليمان': 'Sidi Slimane',
+    'الخميسات': 'Khemisset', 'بركان': 'Berkane', 'تاوريرت': 'Taourirt', 'وزان': 'Ouezzane', 'شفشاون': 'Chefchaouen',
+    'المضيق': 'M Diq', 'الفنيدق': 'Fnideq', 'مرتيل': 'Martil', 'بنسليمان': 'Benslimane', 'بوزنيقة': 'Bouznika'
+  };
+  const plain = (text) => String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f\u064b-\u065f]/g, '')
+    .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/[^a-z0-9\u0621-\u064a]+/g, ' ').trim(); // letters only (، and the like are spaces)
+  function guessCity(address, cities) {
+    const text = ` ${plain(address)} `;
+    let best = null;
+    const consider = (name, city) => { if (city && text.includes(` ${plain(name)} `) && (!best || name.length > best.length)) best = { length: name.length, city }; };
+    const byName = new Map(cities.map((c) => [plain(c.name), c]));
+    Object.entries(CITY_WORDS).forEach(([word, latin]) => consider(word, byName.get(plain(latin))));
+    cities.forEach((c) => consider(c.name, c));
+    return best ? best.city : null;
+  }
+
+  async function openAmeexSend(order) {
+    const holder = h('div', { class: 'replay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'صيفط لـ AMEEX' });
+    const panel = h('div', { class: 'replay-panel ameex-panel' }, h('div', { class: 'spinner' }));
+    const close = () => { holder.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (event) => { if (event.key === 'Escape') close(); };
+    holder.addEventListener('click', (event) => { if (event.target === holder) close(); });
+    document.addEventListener('keydown', onKey);
+    holder.append(panel);
+    document.body.append(holder);
+    try {
+      if (!ameexCities) ameexCities = (await api('/ameex/cities')).cities;
+    } catch (error) {
+      panel.replaceChildren(h('p', { class: 'empty', text: error.message }));
+      return;
+    }
+    const guess = guessCity(order.customer.address, ameexCities);
+    const field = (label, input) => h('label', { class: 'field' }, h('span', { text: label }), input);
+    const products = order.items.map((item) => {
+      const variants = (item.variants || []).map((v) => v.option).filter(Boolean).join(' ');
+      return `${item.quantity}× ${item.title}${variants ? ` ${variants}` : ''}`;
+    }).join(' + ');
+    const receiver = h('input', { type: 'text', value: order.customer.name, maxlength: '120' });
+    const phone = h('input', { type: 'tel', value: order.customer.phone, maxlength: '30', dir: 'ltr' });
+    const search = h('input', { type: 'search', placeholder: 'قلب على المدينة…', value: guess ? guess.name : '' });
+    const city = h('select', { 'aria-label': 'المدينة' });
+    const fill = () => {
+      const q = plain(search.value);
+      const list = ameexCities.filter((c) => !q || plain(c.name).includes(q)).slice(0, 80);
+      const keep = city.value;
+      city.replaceChildren(h('option', { value: '', text: list.length ? '— ختار المدينة —' : 'ما لقينا حتى مدينة' }),
+        ...list.map((c) => h('option', { value: String(c.id), text: c.name })));
+      if (list.some((c) => String(c.id) === keep)) city.value = keep;
+      else if (guess && list.some((c) => c.id === guess.id)) city.value = String(guess.id);
+      else if (list.length === 1) city.value = String(list[0].id);
+    };
+    search.addEventListener('input', fill);
+    fill();
+    const address = h('textarea', { rows: '2', maxlength: '400', value: order.customer.address });
+    const cod = h('input', { type: 'number', min: '0', step: '0.01', value: String(Number(order.total)), dir: 'ltr' });
+    const product = h('input', { type: 'text', value: products.slice(0, 300), maxlength: '300' });
+    const comment = h('input', { type: 'text', value: '', maxlength: '300', placeholder: 'مثلاً: عيط قبل ما تجي' });
+    const send = h('button', { type: 'button', class: 'btn primary block', icon: 'truck' }, 'صيفط دابا');
+    send.addEventListener('click', async () => {
+      if (!city.value) { toast('ختار المدينة من اللائحة', 'error'); city.focus(); return; }
+      send.disabled = true;
+      try {
+        const data = await api(`/orders/${order.order_id}/ameex`, { method: 'POST', body: {
+          city: Number(city.value), receiver: receiver.value, phone: phone.value, address: address.value,
+          cod: cod.value, product: product.value, comment: comment.value
+        } });
+        Object.assign(order, data.order);
+        close();
+        toast(`تصيفط ✓ رقم التتبع: ${data.order.ameex.code}`, 'success');
+        loadOrders(true);
+      } catch (error) {
+        toast(error.message, 'error');
+        send.disabled = false;
+      }
+    });
+    panel.replaceChildren(
+      h('div', { class: 'replay-head' },
+        h('div', { class: 'grow' }, h('h2', { text: '🚚 صيفط لـ AMEEX' }),
+          h('small', { text: `${order.order_number}${ameexInfo && ameexInfo.mode === 'test' ? ' · تجربة (ما كيتصيفط والو بصح)' : ''}` })),
+        h('button', { type: 'button', class: 'icon-btn small', 'aria-label': 'سد', icon: 'close', onclick: close })),
+      field('السمية', receiver), field('التيليفون', phone),
+      h('div', { class: 'field' }, h('span', { text: guess ? `المدينة (لقيناها فالعنوان: ${guess.name})` : 'المدينة (ما لقيناهاش فالعنوان، قلب عليها)' }), search, city),
+      field('العنوان', address), field('المبلغ اللي يخلص الزبون (DH)', cod), field('المنتوج', product), field('ملاحظة للموزع', comment),
+      send);
+  }
+
+  async function loadAmeexTab() {
+    const body = $('ameexBody');
+    body.replaceChildren(h('div', { class: 'spinner' }));
+    let info;
+    try { info = await api('/ameex'); } catch (error) { body.replaceChildren(h('p', { class: 'empty', text: error.message })); return; }
+    ameexInfo = info;
+    const apiId = h('input', { type: 'text', inputmode: 'numeric', value: info.api_id || '', dir: 'ltr', placeholder: '35161' });
+    const apiKey = h('input', { type: 'password', autocomplete: 'off', dir: 'ltr', placeholder: info.configured ? `•••• ${info.key_end} (خليه خاوي باش يبقى)` : 'test_… ولا المفتاح الحقيقي' });
+    const secret = h('input', { type: 'password', autocomplete: 'off', dir: 'ltr', placeholder: info.has_secret ? '•••• (محطوط)' : 'اختياري' });
+    const save = h('button', { type: 'button', class: 'btn primary block' }, 'حفظ وتجربة');
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      try {
+        await api('/ameex', { method: 'PUT', body: { api_id: apiId.value, api_key: apiKey.value, webhook_secret: secret.value } });
+        ameexCities = null;
+        toast('AMEEX مربوط ✓', 'success');
+        loadAmeexTab();
+      } catch (error) { toast(error.message, 'error'); save.disabled = false; }
+    });
+    const field = (label, input, hint) => h('label', { class: 'field' }, h('span', { text: label }), input, hint ? h('small', { class: 'hint', text: hint }) : null);
+    const status = info.configured
+      ? h('p', { class: 'ameex-state ok', text: info.mode === 'test' ? '🧪 مربوط بمفتاح التجربة: الكوليات كيكونو غير ديال التجربة (SBX-)، ما كيتصيفط والو بصح.' : '✅ مربوط بالمفتاح الحقيقي: الكوليات كيتصيفطو بصح.' })
+      : h('p', { class: 'ameex-state', text: 'ما مربوطش. حط API Id والمفتاح من AMEEX ← المطوّر / API.' });
+    const parts = [status,
+      h('fieldset', { class: 'card' },
+        field('API Id', apiId),
+        field('المفتاح (API key)', apiKey, 'كيتحفظ فالسيرفر بوحدو، وما كيبانش مرة أخرى.'),
+        field('Webhook secret', secret, 'اختياري: إلا درتيه فـ AMEEX، حطو هنا باش نتأكدو أن الحالات جاية من AMEEX.'),
+        save)];
+    if (info.webhook_url) {
+      parts.push(h('fieldset', { class: 'card' },
+        h('b', { text: 'رابط الـ Webhook' }),
+        h('small', { class: 'hint', text: 'لصقو فـ AMEEX (خانة Webhook) باش الحالة ديال كل كولي توصل هنا بوحدها:' }),
+        h('code', { class: 'ameex-url', text: info.webhook_url }),
+        h('button', { type: 'button', class: 'btn secondary', icon: 'copy', onclick: async () => {
+          try { await navigator.clipboard.writeText(info.webhook_url); toast('تنسخ ✓', 'success'); }
+          catch (_) { toast('نسخو بيدك', 'error'); }
+        } }, 'نسخ الرابط')));
+    }
+    if (info.configured) {
+      parts.push(h('button', { type: 'button', class: 'btn ghost block danger', onclick: async () => {
+        if (!confirm('تحيد الربط مع AMEEX؟ الكوليات اللي تصيفطو كيبقاو عندهم رقم التتبع.')) return;
+        try { await api('/ameex/forget', { method: 'POST', body: {} }); toast('تحيد الربط', 'success'); loadAmeexTab(); }
+        catch (error) { toast(error.message, 'error'); }
+      } }, 'حيد الربط'));
+    }
+    body.replaceChildren(...parts);
   }
 
   // ----------------------------------------------------------------- history

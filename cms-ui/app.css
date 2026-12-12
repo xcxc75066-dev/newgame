@@ -553,3 +553,17 @@ input[type=date] { color-scheme: inherit; }
 .replay-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-inline-end: 6px; vertical-align: -1px; }
 .replay-legend i.tap { background: #E53935; }
 .replay-legend i.swipe { background: #1E88E5; }
+/* 🚚 AMEEX: the parcel on an order card, and the send window */
+.ameex-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 13px; padding: 8px 10px; border-radius: 12px; background: var(--inset); }
+.ameex-line svg.icon { width: 16px; height: 16px; color: var(--primary); }
+.ameex-code { font-family: ui-monospace, monospace; direction: ltr; letter-spacing: .3px; }
+.ameex-status { padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; color: var(--st, var(--muted)); border: 1.5px solid var(--st, var(--line-strong)); background: var(--surface); }
+.ameex-line small { color: var(--muted); }
+.ameex-line .icon-btn { margin-inline-start: auto; }
+.ameex-send svg.icon { width: 18px; height: 18px; }
+.ameex-panel .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.ameex-panel .field > span { color: var(--muted); font-weight: 600; }
+.ameex-state { padding: 12px 14px; border-radius: 14px; background: var(--inset); font-size: 14px; line-height: 1.6; }
+.ameex-state.ok { background: var(--primary-soft); color: var(--primary); }
+.ameex-url { display: block; direction: ltr; text-align: left; word-break: break-all; font-size: 12px; padding: 10px; border-radius: 10px; background: var(--inset); }
+#tab-ameex .card { display: flex; flex-direction: column; gap: 12px; }

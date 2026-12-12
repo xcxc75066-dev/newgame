@@ -1816,13 +1816,20 @@
 
   function ameexLine(order) {
     const parcel = order.ameex;
+    const testParcel = parcel && parcel.code.startsWith('SBX-');
+    if (testParcel && ameexInfo && ameexInfo.mode === 'live' && order.status !== 'cancelled') {
+      // a sandbox parcel is not real: send the order again, for real this time
+      return h('div', { class: 'ameex-test' },
+        h('small', { text: `${parcel.code}: كولي ديال التجربة، ما كيتوصلش.` }),
+        h('button', { type: 'button', class: 'btn secondary block ameex-send', icon: 'truck', onclick: () => openAmeexSend(order) }, 'صيفط لـ AMEEX بصح'));
+    }
     if (parcel) {
       const pill = h('span', { class: 'ameex-status', text: parcel.name || parcel.status });
       if (parcel.color) pill.style.setProperty('--st', parcel.color);
       return h('div', { class: 'ameex-line' }, icon('truck'),
         h('b', { class: 'ameex-code', text: parcel.code }), pill,
         parcel.city ? h('small', { text: parcel.city }) : null,
-        h('button', { type: 'button', class: 'btn primary small ameex-print', icon: 'printer', onclick: (event) => printAmeexLabel(order, event.currentTarget) }, 'طبع'),
+        testParcel ? null : h('button', { type: 'button', class: 'btn primary small ameex-print', icon: 'printer', onclick: (event) => printAmeexLabel(order, event.currentTarget) }, 'طبع'),
         h('button', { type: 'button', class: 'icon-btn small', 'aria-label': 'نسخ رقم التتبع', title: 'نسخ رقم التتبع', icon: 'copy',
           onclick: async () => {
             try { await navigator.clipboard.writeText(parcel.code); toast('تنسخ رقم التتبع ✓', 'success'); }

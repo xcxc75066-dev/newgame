@@ -567,3 +567,5 @@ input[type=date] { color-scheme: inherit; }
 .ameex-state.ok { background: var(--primary-soft); color: var(--primary); }
 .ameex-url { display: block; direction: ltr; text-align: left; word-break: break-all; font-size: 12px; padding: 10px; border-radius: 10px; background: var(--inset); }
 #tab-ameex .card { display: flex; flex-direction: column; gap: 12px; }
+.ameex-test { display: grid; gap: 6px; padding: 8px 10px; border-radius: 12px; background: var(--inset); }
+.ameex-test small { color: var(--muted); direction: rtl; }

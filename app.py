@@ -22,9 +22,11 @@ import json
 import logging
 import os
 import re
+import secrets
 import sqlite3
 import sys
 import threading
+import time
 import uuid
 import urllib.request
 from dataclasses import dataclass
@@ -1278,6 +1280,10 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
         cms = self.server.cms
         # Our own editor always sends this header. A page on another site cannot
         # (custom headers need CORS permission, which the CMS never gives).
+        label = re.fullmatch(r"/api/cms/ameex-label/([A-Za-z0-9_-]{30,60})", path)
+        if label and method == "GET":  # opened in a new tab (no custom header): the ticket is the secret
+            self._send_ameex_label(label.group(1))
+            return
         if self.headers.get("X-Amani-CMS") != "1":
             self._send_cms(HTTPStatus.FORBIDDEN, {"ok": False, "message": "Forbidden."})
             return
@@ -1505,7 +1511,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     "ok": True, "orders": orders, "counts": self.server.store.status_counts(),
                 })
                 return
-            if path.startswith("/api/cms/ameex") or re.fullmatch(r"/api/cms/orders/[a-fA-F0-9-]{20,}/ameex", path):
+            if path.startswith("/api/cms/ameex") or re.fullmatch(r"/api/cms/orders/[a-fA-F0-9-]{20,}/ameex(/label)?", path):
                 self._handle_cms_ameex(method, path)
                 return
             match = re.fullmatch(r"/api/cms/orders/([a-fA-F0-9-]{20,})", path)
@@ -1542,6 +1548,19 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                 self._read_json()
                 ameex.forget()
                 self._send_cms(HTTPStatus.OK, {"ok": True, **ameex.summary(public_url)})
+                return
+            if path == "/api/cms/ameex/label" and method == "PUT":
+                ameex.set_label(self._read_json().get("label"))
+                self._send_cms(HTTPStatus.OK, {"ok": True, **ameex.summary(public_url)})
+                return
+            match = re.fullmatch(r"/api/cms/orders/([a-fA-F0-9-]{20,})/ameex/label", path)
+            if match and method == "POST":
+                self._read_json()
+                order = store.get_order(match.group(1))
+                if order is None or not order.get("ameex"):
+                    raise CmsError(404, "هاد الطلب ما تصيفطش لـ AMEEX.")
+                ticket = self.server.keep_ameex_label(order["ameex"]["code"], ameex.label(order["ameex"]["code"]))
+                self._send_cms(HTTPStatus.OK, {"ok": True, "url": f"/api/cms/ameex-label/{ticket}"})
                 return
             if path == "/api/cms/ameex/cities" and method == "GET":
                 self._send_cms(HTTPStatus.OK, {"ok": True, "cities": ameex.cities()})
@@ -1589,6 +1608,54 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             raise CmsError(404, "Route not found.")
         except AmeexError as exc:
             self._send_cms(HTTPStatus.BAD_GATEWAY, {"ok": False, "message": str(exc)})
+
+    def _send_ameex_label(self, ticket: str) -> None:
+        """The label page: AMEEX's html, sized for the printer, printing by itself.
+        AMEEX's html is not ours, so the page runs sandboxed (no cookies, no CMS access, no other script)."""
+        found = self.server.ameex_label(ticket)
+        if found is None:
+            self._send_error(HTTPStatus.NOT_FOUND, "الرابط سالا. رجع للـ CMS وضغط «طبع» مرة أخرى.")
+            return
+        code, label = found
+        markup = label["html"]
+        css = re.search(r"https://[^\"' ]*?template/main/", markup)
+        qr = re.search(r"(https://[^\"'/ ]+)/[^\"' ]*?qr\.php", markup)
+        css_url = (css.group(0) if css else f"{qr.group(1)}/template/main/" if qr
+                   else "https://customer.ameex.ma/ameex_n/template/main/") + "main.css"
+        markup = re.sub(r"(?is)<script.*?</script>", "", markup)
+        nonce = secrets.token_urlsafe(16)
+        width, esc = int(label["width"]), lambda value: html.escape(value, quote=True)
+        page = f"""<!DOCTYPE html>
+<html dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(code)}</title><link rel="stylesheet" href="{esc(css_url)}">
+<style>
+@page {{ size: {label["page"]}; margin: 0; }}
+html, body {{ margin: 0; padding: 0; background: #fff; }}
+.Print_Modal_Box .preview-container {{ width: {width}px; margin: 0 !important; overflow: visible !important; }}
+#html-to-pdf {{ width: {width}px; }}
+.amani-bar {{ position: sticky; top: 0; display: flex; gap: 8px; padding: 10px; background: #0f2a22; z-index: 9; }}
+.amani-bar button {{ font: 600 18px system-ui, sans-serif; padding: 12px 18px; border: 0; border-radius: 12px; background: #5fd4a0; color: #0f2a22; }}
+@media print {{ .amani-bar {{ display: none !important; }} }}
+</style></head>
+<body><div class="amani-bar"><button id="amaniPrint" type="button">🖨️ طبع</button></div>
+<div class="Print_Modal_Box"><div class="preview-container"><div id="html-to-pdf">{markup}</div></div></div>
+<script nonce="{nonce}">
+document.getElementById('amaniPrint').addEventListener('click', function () {{ window.print(); }});
+window.addEventListener('load', function () {{ setTimeout(function () {{ window.print(); }}, 500); }});
+</script></body></html>""".encode("utf-8")
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(page)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Robots-Tag", "noindex, nofollow")
+        self.send_header("Content-Security-Policy", (
+            f"default-src 'none'; img-src https: data:; style-src https: 'unsafe-inline'; font-src https: data:; "
+            f"script-src 'nonce-{nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+            "sandbox allow-scripts allow-modals"))
+        self.end_headers()
+        self._write_body(page)
 
     def _handle_ameex_webhook(self, token: str) -> None:
         """🚚 AMEEX tells us a parcel's new status (form-encoded POST). Always a short answer."""
@@ -2001,6 +2068,25 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
 
 
 class AmaniHTTPServer(ThreadingHTTPServer):
+    def keep_ameex_label(self, code: str, label: dict[str, Any]) -> str:
+        """Keeps a label 5 minutes behind a one-off secret address (the new tab cannot send our header)."""
+        ticket = secrets.token_urlsafe(32)
+        now = time.time()
+        with self._labels_lock:
+            for old in [t for t, (at, _, _) in self._labels.items() if now - at > 300]:
+                del self._labels[old]
+            while len(self._labels) >= 30:
+                del self._labels[next(iter(self._labels))]
+            self._labels[ticket] = (now, code, label)
+        return ticket
+
+    def ameex_label(self, ticket: str) -> tuple[str, dict[str, Any]] | None:
+        with self._labels_lock:
+            kept = self._labels.get(ticket)
+        if kept is None or time.time() - kept[0] > 300:
+            return None
+        return kept[1], kept[2]
+
     def ameex_refresh(self, quiet: bool = True) -> int:
         """🚚 Asks AMEEX for the parcels that can still move; returns how many orders changed."""
         changed = 0
@@ -2044,6 +2130,8 @@ class AmaniHTTPServer(ThreadingHTTPServer):
         self.translator = Translator(self.cms.content, self.ai)  # shop texts in ar / fr / en
         self.assistant = ProductAssistant(config.db_path)  # 💬 "ask any question" on the ad page (OpenRouter)
         self.replays = ReplayStore(config.db_path.with_name("replays.sqlite3"))  # 🎥 visit videos (CMS only)
+        self._labels: dict[str, tuple[float, str, dict[str, Any]]] = {}  # 🖨️ AMEEX labels waiting to open
+        self._labels_lock = threading.Lock()
         self.ameex = Ameex(config.db_path.parent)  # 🚚 AMEEX delivery (keys in data/ameex.json)
         super().__init__((config.host, config.port), AmaniRequestHandler)
 

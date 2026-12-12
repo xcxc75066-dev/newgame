@@ -157,8 +157,9 @@ class Ameex:
             raise AmeexError("AMEEX رفض API Id ولا المفتاح. تأكد منهم فـ ⚙️ ← 🚚 AMEEX.")
         api = data.get("api")
         if not isinstance(api, dict) or api.get("type") != "success":
-            message = str((api or {}).get("msg") or "").strip()[:200] if isinstance(api, dict) else ""
-            raise AmeexError(f"AMEEX: {message}" if message else "AMEEX رفض الطلب.")
+            message = _reason(api if isinstance(api, dict) else data)
+            LOGGER.warning("AMEEX refused %s: %s", path, raw[:1500].decode("utf-8", "replace"))
+            raise AmeexError(f"AMEEX رفض: {message}" if message else "AMEEX رفض الطلب بلا ما يقول علاش.")
         return api
 
     def cities(self) -> list[dict[str, Any]]:
@@ -225,6 +226,31 @@ class Ameex:
             return False
         expected = hmac.new(secret.encode(), match.group(1).encode() + b"." + raw_body, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, match.group(2).lower())
+
+
+def _reason(answer: Any) -> str:
+    """AMEEX's own words on why it refused (msg, errors, any field it sent), short; never our key."""
+    found: list[str] = []
+    named = ("msg", "message", "messages", "error", "errors", "detail", "details", "reason")
+
+    def walk(value: Any, label: str = "", depth: int = 0) -> None:
+        if depth > 4 or len(found) >= 6:
+            return
+        if isinstance(value, dict):
+            keys = [k for k in named if k in value] + [k for k in value if k not in named and k not in {"type", "sandbox", "login"}]
+            for key in keys:
+                walk(value[key], "" if key in named else str(key)[:30], depth + 1)
+        elif isinstance(value, list):
+            for item in value[:6]:
+                walk(item, label, depth + 1)
+        elif value not in (None, "", 0, False):
+            text = " ".join(str(value).split())[:160]
+            item = f"{label}: {text}" if label else text
+            if item not in found:
+                found.append(item)
+
+    walk(answer)
+    return " · ".join(found)[:300]
 
 
 def clean_status(statut: Any, name: Any, color: Any) -> dict[str, str]:

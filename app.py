@@ -763,11 +763,12 @@ class OrderStore:
 
     # ------------------------------------------------------------ 🚚 AMEEX
     def set_ameex_parcel(self, order_id: str, code: str, city: str) -> bool:
-        """Keeps the tracking code; False when the order already has one (never sent twice)."""
+        """Keeps the tracking code; False when the order already has one (never sent twice).
+        A test parcel (SBX-, from the AMEEX sandbox) is not real, so a real one may replace it."""
         with self._connect() as connection:
             cursor = connection.execute(
                 "UPDATE orders SET ameex_code = ?, ameex_status = 'NEW_PARCEL', ameex_status_name = ?,"
-                " ameex_color = '', ameex_city = ?, ameex_at = ?, updated_at = ? WHERE order_id = ? AND ameex_code = ''",
+                " ameex_color = '', ameex_city = ?, ameex_at = ?, updated_at = ? WHERE order_id = ? AND (ameex_code = '' OR ameex_code LIKE 'SBX-%')",
                 (code, "Nouveau Colis", city, utc_now(), utc_now(), order_id))
             return cursor.rowcount == 1
 
@@ -1559,6 +1560,8 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                 order = store.get_order(match.group(1))
                 if order is None or not order.get("ameex"):
                     raise CmsError(404, "هاد الطلب ما تصيفطش لـ AMEEX.")
+                if order["ameex"]["code"].startswith("SBX-"):
+                    raise CmsError(400, "هادا كولي ديال التجربة (SBX-)، ما عندوش ملصق. عاود صيفط الطلب لـ AMEEX بالمفتاح الحقيقي.")
                 ticket = self.server.keep_ameex_label(order["ameex"]["code"], ameex.label(order["ameex"]["code"]))
                 self._send_cms(HTTPStatus.OK, {"ok": True, "url": f"/api/cms/ameex-label/{ticket}"})
                 return
@@ -1575,7 +1578,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                 order = store.get_order(match.group(1))
                 if order is None:
                     raise CmsError(404, "الطلب غير موجود.")
-                if order.get("ameex"):
+                if order.get("ameex") and not order["ameex"]["code"].startswith("SBX-"):
                     raise CmsError(409, f"هاد الطلب تصيفط من قبل لـ AMEEX ({order['ameex']['code']}).")
                 if order["status"] == "cancelled":
                     raise CmsError(400, "هاد الطلب ملغي.")

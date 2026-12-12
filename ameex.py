@@ -43,12 +43,14 @@ FINAL = frozenset({"DELIVERED", "RETURNED", "REFUNDED", "CANCELED", "CANCELED_TE
 # AMEEX status -> the order's own status in the CMS (others leave it as it is: a returned or
 # refused parcel is shown in red, and the owner decides whether the order is cancelled)
 NOT_PICKED_YET = frozenset({"DRAFT", "NEW_PARCEL", "WAITING_PICKUP"})
-# Label sizes AMEEX prints -> (their page format when the answer has none, page size for the printer)
+# Label sizes chosen in the CMS -> (AMEEX's LabelType, its format when the answer has none,
+# the paper for the printer, the label's width in AMEEX's own pixels)
 LABELS = {
-    "Label_100_100": ("100mm-Label", "100mm 100mm", 378),
-    "Label_70_100": ("70mm-Label", "70mm 100mm", 265),
-    "Label_A4": ("A4-Portrait-Label", "A4", 794),
-    "Label_A4_8": ("A4-Portrait-Label", "A4", 794),
+    "Label_100_150": ("Label_100_100", "100mm-Label", "101.6mm 152.4mm", 378),  # 10×15 roll (4×6 inch)
+    "Label_100_100": ("Label_100_100", "100mm-Label", "100mm 100mm", 378),
+    "Label_70_100": ("Label_70_100", "70mm-Label", "70mm 100mm", 265),
+    "Label_A4": ("Label_A4", "A4-Portrait-Label", "A4", 794),
+    "Label_A4_8": ("Label_A4_8", "A4-Portrait-Label", "A4", 794),
 }
 DEFAULT_LABEL = "Label_100_100"
 
@@ -239,7 +241,8 @@ class Ameex:
         says so, the parcel goes on today's note (made by us, one a day) and the label is asked again."""
         if not CODE_PATTERN.fullmatch(code):
             raise AmeexError("رقم التتبع ماشي صحيح.")
-        size = self._settings["label"]
+        choice = self._settings["label"]
+        size, default_format, page, width = LABELS[choice]
         answer = self._print(code, size)
         if not _with_html(answer) and _needs_note(answer):
             self.put_on_note(code)
@@ -252,7 +255,6 @@ class Ameex:
             LOGGER.warning("AMEEX label %s: %s", code, json.dumps(answer, ensure_ascii=False)[:1500])
             reason = _reason(answer.get("api") or answer.get("data") or {}) or str(answer.get("msg") or "")
             raise AmeexError(f"AMEEX ما عطاتش الملصق: {reason}" if reason else "AMEEX ما عطاتش الملصق. عاود من بعد.")
-        default_format, page, width = LABELS[size]
         pages = found.get("multi_data") if found.get("is_multi") and isinstance(found.get("multi_data"), list) else [found]
         html = "".join(str(p.get("html") or "") for p in pages if isinstance(p, dict))
         return {"html": html, "format": str(found.get("format") or default_format), "page": page, "width": width}

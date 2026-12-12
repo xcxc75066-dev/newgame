@@ -1981,7 +1981,7 @@
         field('Webhook secret', secret, 'اختياري: إلا درتيه فـ AMEEX، حطو هنا باش نتأكدو أن الحالات جاية من AMEEX.'),
         save)];
     if (info.configured) {
-      const sizes = [['Label_100_100', '10 × 10 سم (رولو ديال الملصقات)'], ['Label_70_100', '7 × 10 سم'], ['Label_A4', 'ورقة A4 (ملصق واحد)'], ['Label_A4_8', 'ورقة A4 فيها 8 ملصقات']];
+      const sizes = [['Label_100_150', '10 × 15 سم (رولو 101.6 × 152.4)'], ['Label_100_100', '10 × 10 سم'], ['Label_70_100', '7 × 10 سم'], ['Label_A4', 'ورقة A4 (ملصق واحد)'], ['Label_A4_8', 'ورقة A4 فيها 8 ملصقات']];
       const size = h('select', {}, ...sizes.map(([value, text]) => h('option', { value, text })));
       size.value = info.label || 'Label_100_100';
       size.addEventListener('change', async () => {

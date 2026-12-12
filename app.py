@@ -1632,19 +1632,35 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
 <html dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(code)}</title><link rel="stylesheet" href="{esc(css_url)}">
 <style>
-@page {{ size: {label["page"]}; margin: 0; }}
+/* no page size here: a size the phone's paper does not match gets shrunk into a corner of it */
+@page {{ margin: 0; }}
 html, body {{ margin: 0; padding: 0; background: #fff; }}
+/* the label is drawn inside an SVG, so it always fills the paper's width (whatever paper the phone picks) */
+#amaniSheet {{ display: block; width: 100%; height: auto; }}
 .Print_Modal_Box .preview-container {{ width: {width}px; margin: 0 !important; overflow: visible !important; }}
 #html-to-pdf {{ width: {width}px; }}
 .amani-bar {{ position: sticky; top: 0; display: flex; gap: 8px; padding: 10px; background: #0f2a22; z-index: 9; }}
 .amani-bar button {{ font: 600 18px system-ui, sans-serif; padding: 12px 18px; border: 0; border-radius: 12px; background: #5fd4a0; color: #0f2a22; }}
-@media print {{ .amani-bar {{ display: none !important; }} }}
+@media print {{
+  .amani-bar {{ display: none !important; }}
+  #amaniSheet {{ max-height: 100vh; }}
+}}
 </style></head>
 <body><div class="amani-bar"><button id="amaniPrint" type="button">🖨️ طبع</button></div>
-<div class="Print_Modal_Box"><div class="preview-container"><div id="html-to-pdf">{markup}</div></div></div>
+<svg id="amaniSheet" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {width}" preserveAspectRatio="xMidYMin meet">
+<foreignObject id="amaniBox" x="0" y="0" width="{width}" height="4000">
+<div xmlns="http://www.w3.org/1999/xhtml" class="Print_Modal_Box"><div class="preview-container"><div id="html-to-pdf">{markup}</div></div></div>
+</foreignObject></svg>
 <script nonce="{nonce}">
-document.getElementById('amaniPrint').addEventListener('click', function () {{ window.print(); }});
-window.addEventListener('load', function () {{ setTimeout(function () {{ window.print(); }}, 500); }});
+function amaniFit() {{
+  var tall = Math.max(1, Math.ceil(document.getElementById('html-to-pdf').offsetHeight));
+  document.getElementById('amaniBox').setAttribute('height', tall);
+  document.getElementById('amaniSheet').setAttribute('viewBox', '0 0 {width} ' + tall);
+}}
+amaniFit();
+window.addEventListener('beforeprint', amaniFit);
+document.getElementById('amaniPrint').addEventListener('click', function () {{ amaniFit(); window.print(); }});
+window.addEventListener('load', function () {{ amaniFit(); setTimeout(function () {{ window.print(); }}, 500); }});
 </script></body></html>""".encode("utf-8")
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/html; charset=utf-8")

@@ -63,6 +63,7 @@ class Ameex:
         self._lock = threading.Lock()
         self._cities: tuple[float, list[dict[str, Any]]] = (0.0, [])
         self._refreshed = 0.0
+        self._note_lock = threading.Lock()  # one delivery note at a time (two quick prints share it)
         self._settings = self._load()
 
     # ------------------------------------------------------------ settings
@@ -74,7 +75,7 @@ class Ameex:
             pass
         except (OSError, ValueError):
             LOGGER.exception("Could not read %s", self.path)
-        settings = {key: str(saved.get(key) or "") for key in ("api_id", "api_key", "webhook_secret", "token", "label")}
+        settings = {key: str(saved.get(key) or "") for key in ("api_id", "api_key", "webhook_secret", "token", "label", "note_ref", "note_day")}
         if settings["label"] not in LABELS:
             settings["label"] = DEFAULT_LABEL
         if not settings["api_id"] and not settings["api_key"]:
@@ -233,12 +234,19 @@ class Ameex:
         raise AmeexError(f"AMEEX رفض ({api.get('type') or '?'}): {reason}" if reason else "AMEEX رفض الطلب بلا ما يقول علاش.")
 
     def label(self, code: str) -> dict[str, Any]:
-        """AMEEX's own label for a parcel: {html, format, page, width}, at the size chosen in the CMS."""
+        """AMEEX's own label for a parcel: {html, format, page, width}, at the size chosen in the CMS.
+        AMEEX prints a parcel's label only once it is on a delivery note (bon de livraison): when it
+        says so, the parcel goes on today's note (made by us, one a day) and the label is asked again."""
         if not CODE_PATTERN.fullmatch(code):
             raise AmeexError("رقم التتبع ماشي صحيح.")
         size = self._settings["label"]
-        answer = self._call("POST", f"Delivery/Parcels/Print/ParcelCode/{urllib.parse.quote(code)}"
-                                    f"?LabelType={size}", whole=True)
+        answer = self._print(code, size)
+        if not _with_html(answer) and _needs_note(answer):
+            self.put_on_note(code)
+            answer = self._print(code, size)
+            if not _with_html(answer) and _needs_note(answer):
+                self._save_note()  # some accounts print only from a saved note
+                answer = self._print(code, size)
         found = _with_html(answer)
         if not found:
             LOGGER.warning("AMEEX label %s: %s", code, json.dumps(answer, ensure_ascii=False)[:1500])
@@ -248,6 +256,57 @@ class Ameex:
         pages = found.get("multi_data") if found.get("is_multi") and isinstance(found.get("multi_data"), list) else [found]
         html = "".join(str(p.get("html") or "") for p in pages if isinstance(p, dict))
         return {"html": html, "format": str(found.get("format") or default_format), "page": page, "width": width}
+
+    def _print(self, code: str, size: str) -> dict[str, Any]:
+        return self._call("POST", f"Delivery/Parcels/Print/ParcelCode/{urllib.parse.quote(code)}?LabelType={size}",
+                          whole=True)
+
+    def put_on_note(self, code: str) -> str:
+        """Adds the parcel to today's delivery note (a new note the first time of the day). Returns its ref."""
+        with self._note_lock:
+            today = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 3600))  # Morocco
+            ref = self._settings["note_ref"] if self._settings["note_day"] == today else ""
+            if ref and self._add_to_note(ref, code):
+                return ref
+            answer = self._call("POST", "Delivery/DeliveryNotes/Action/Type/Add",
+                                {"business": self._settings["api_id"]}, whole=True)
+            ref = _find_text(answer, "ref")
+            if not ref:
+                LOGGER.warning("AMEEX new delivery note: %s", json.dumps(answer, ensure_ascii=False)[:1500])
+                reason = _reason(answer.get("api") or answer.get("data") or {})
+                raise AmeexError(f"AMEEX ما صاوباتش وصل التسليم: {reason}" if reason else "AMEEX ما صاوباتش وصل التسليم.")
+            self._keep_note(ref, today)
+            if not self._add_to_note(ref, code, quiet=False):
+                raise AmeexError("AMEEX ما زادتش الكولي لوصل التسليم.")
+            return ref
+
+    def _add_to_note(self, ref: str, code: str, quiet: bool = True) -> bool:
+        answer = self._call("POST", f"Delivery/DeliveryNotes/Action/Type/AddParcels/Ref/{urllib.parse.quote(ref)}",
+                            {"parcels[0]": code}, whole=True)
+        if _answer_type(answer) == "success":
+            return True
+        LOGGER.warning("AMEEX add %s to note %s: %s", code, ref, json.dumps(answer, ensure_ascii=False)[:1500])
+        if not quiet:
+            reason = _reason(answer.get("api") or answer.get("data") or {})
+            raise AmeexError(f"AMEEX ما زادتش الكولي لوصل التسليم: {reason}" if reason else "AMEEX ما زادتش الكولي لوصل التسليم.")
+        return False
+
+    def _save_note(self) -> None:
+        """Saves today's note (it is then ready for pickup; the next parcel starts a new note)."""
+        with self._note_lock:
+            ref = self._settings["note_ref"]
+            if not ref:
+                return
+            answer = self._call("POST", f"Delivery/DeliveryNotes/Action/Type/Save/Ref/{urllib.parse.quote(ref)}?PgFrom=Tbl",
+                                {}, whole=True)
+            LOGGER.info("AMEEX note %s saved: %s", ref, json.dumps(answer, ensure_ascii=False)[:500])
+            self._keep_note("", "")
+
+    def _keep_note(self, ref: str, day: str) -> None:
+        with self._lock:
+            settings = dict(self._settings, note_ref=ref, note_day=day)
+            self._save(settings)
+            self._settings = settings
 
     def statuses(self, codes: list[str]) -> dict[str, dict[str, str]]:
         """{code: {statut, name, color}} for up to 100 codes at a time."""
@@ -301,6 +360,39 @@ def _parcel_code(answer: Any, depth: int = 0) -> str:
     elif isinstance(answer, list):
         for item in answer[:5]:
             found = _parcel_code(item, depth + 1)
+            if found:
+                return found
+    return ""
+
+
+def _needs_note(answer: Any) -> bool:
+    """AMEEX refuses a label until the parcel is on a delivery note («ajouter ce colis à un bon de livraison»)."""
+    return bool(re.search(r"bon de livraison|delivery note|وصل ال?تسليم", json.dumps(answer, ensure_ascii=False), re.I))
+
+
+def _answer_type(answer: Any) -> str:
+    """AMEEX's "type" (success / error ...) wherever it sits (api, data.api)."""
+    for part in (answer.get("api"), (answer.get("data") or {}).get("api") if isinstance(answer.get("data"), dict) else None, answer):
+        if isinstance(part, dict) and part.get("type"):
+            return str(part["type"])
+    return ""
+
+
+def _find_text(answer: Any, key: str, depth: int = 0) -> str:
+    """The first non-empty text (or number) under this key, anywhere in AMEEX's answer."""
+    if depth > 5:
+        return ""
+    if isinstance(answer, dict):
+        value = answer.get(key)
+        if isinstance(value, (str, int)) and str(value).strip() and re.fullmatch(r"[A-Za-z0-9_-]{1,60}", str(value).strip()):
+            return str(value).strip()
+        for item in answer.values():
+            found = _find_text(item, key, depth + 1)
+            if found:
+                return found
+    elif isinstance(answer, list):
+        for item in answer[:10]:
+            found = _find_text(item, key, depth + 1)
             if found:
                 return found
     return ""

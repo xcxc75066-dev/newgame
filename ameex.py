@@ -131,7 +131,7 @@ class Ameex:
 
     # ------------------------------------------------------------ the API
     def _call(self, method: str, path: str, form: dict[str, Any] | None = None,
-              api_id: str | None = None, api_key: str | None = None) -> dict[str, Any]:
+              api_id: str | None = None, api_key: str | None = None, any_type: bool = False) -> dict[str, Any]:
         api_id = self._settings["api_id"] if api_id is None else api_id
         api_key = self._settings["api_key"] if api_key is None else api_key
         if not api_id or not api_key:
@@ -156,6 +156,8 @@ class Ameex:
         if not isinstance(data, dict) or data.get("login") != "success":
             raise AmeexError("AMEEX رفض API Id ولا المفتاح. تأكد منهم فـ ⚙️ ← 🚚 AMEEX.")
         api = data.get("api")
+        if any_type and isinstance(api, dict):
+            return api  # the caller reads the answer itself (a new parcel)
         if not isinstance(api, dict) or api.get("type") != "success":
             message = _reason(api if isinstance(api, dict) else data)
             LOGGER.warning("AMEEX refused %s: %s", path, raw[:1500].decode("utf-8", "replace"))
@@ -187,11 +189,15 @@ class Ameex:
         api = self._call("POST", "Delivery/Parcels/Action/Type/Add", {
             "type": "SIMPLE", "receiver": receiver, "phone": phone, "city": city, "cod": cod,
             "address": address, "product": product, "comment": comment, "order_num": order_num,
-        })
-        code = str(((api.get("data") or {}) if isinstance(api.get("data"), dict) else {}).get("code") or "")
-        if not CODE_PATTERN.fullmatch(code):
+        }, any_type=True)
+        code = _parcel_code(api)
+        if code:  # created (the live answer can carry another "type" with the parcel in it)
+            return code
+        LOGGER.warning("AMEEX parcel not created: %s", json.dumps(api, ensure_ascii=False)[:1500])
+        if api.get("type") == "success":
             raise AmeexError("AMEEX ما رجعش رقم التتبع. شوف فـ AMEEX واش تزاد الكولي قبل ما تعاود.")
-        return code
+        reason = _reason(api)
+        raise AmeexError(f"AMEEX رفض ({api.get('type') or '?'}): {reason}" if reason else "AMEEX رفض الطلب بلا ما يقول علاش.")
 
     def statuses(self, codes: list[str]) -> dict[str, dict[str, str]]:
         """{code: {statut, name, color}} for up to 100 codes at a time."""
@@ -226,6 +232,28 @@ class Ameex:
             return False
         expected = hmac.new(secret.encode(), match.group(1).encode() + b"." + raw_body, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, match.group(2).lower())
+
+
+def _parcel_code(answer: Any, depth: int = 0) -> str:
+    """The new parcel's tracking code anywhere in AMEEX's answer (a "code" with letters and digits,
+    not a 3-letter city code like MRK)."""
+    if depth > 4:
+        return ""
+    if isinstance(answer, dict):
+        for key in ("code", "parcel_code", "parcel", "tracking", "data"):
+            value = answer.get(key)
+            if isinstance(value, str) and CODE_PATTERN.fullmatch(value) and len(value) >= 6 and re.search(r"\d", value):
+                return value
+            if isinstance(value, (dict, list)):
+                found = _parcel_code(value, depth + 1)
+                if found:
+                    return found
+    elif isinstance(answer, list):
+        for item in answer[:5]:
+            found = _parcel_code(item, depth + 1)
+            if found:
+                return found
+    return ""
 
 
 def _reason(answer: Any) -> str:

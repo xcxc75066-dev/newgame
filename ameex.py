@@ -170,12 +170,20 @@ class Ameex:
             at, cities = self._cities
             if cities and time.time() - at < CITIES_TTL:
                 return cities
-        raw = self._call("GET", "Delivery/Cities").get("cities") or {}
-        items = raw.values() if isinstance(raw, dict) else raw
+        # The live API sends the list without type "success" (the sandbox adds it), so read it as is.
+        api = self._call("GET", "Delivery/Cities", any_type=True)
+        raw = api.get("cities") or api.get("data") or {}
+        if isinstance(raw, dict) and isinstance(raw.get("cities"), (dict, list)):
+            raw = raw["cities"]
+        items = raw.values() if isinstance(raw, dict) else raw if isinstance(raw, list) else []
         cities = sorted(
             ({"id": int(c["id"]), "name": str(c.get("name") or "")[:80]} for c in items
              if isinstance(c, dict) and str(c.get("id", "")).isdigit()),
             key=lambda c: c["name"].lower())
+        if not cities:
+            LOGGER.warning("AMEEX cities: %s", json.dumps(api, ensure_ascii=False)[:1500])
+            reason = _reason(api)
+            raise AmeexError(f"AMEEX ما عطاناش المدن: {reason}" if reason else "AMEEX ما عطاناش المدن. عاود من بعد.")
         with self._lock:
             self._cities = (time.time(), cities)
         return cities
@@ -204,7 +212,7 @@ class Ameex:
         found: dict[str, dict[str, str]] = {}
         codes = [c for c in codes if CODE_PATTERN.fullmatch(c)]
         for start in range(0, len(codes), 100):
-            api = self._call("POST", "Delivery/Parcels/MassInfo", {"codes": ",".join(codes[start:start + 100])})
+            api = self._call("POST", "Delivery/Parcels/MassInfo", {"codes": ",".join(codes[start:start + 100])}, any_type=True)
             parcels = api.get("parcels") or {}
             for code, info in (parcels.items() if isinstance(parcels, dict) else []):
                 if isinstance(info, dict) and info.get("statut"):

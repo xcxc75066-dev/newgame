@@ -1,0 +1,250 @@
+"""
+🚚 AMEEX delivery (standard library only).
+
+From the CMS, a confirmed order is sent to AMEEX in one tap: AMEEX creates the parcel and answers
+with its tracking code, kept on the order. The parcel's status then comes back by itself: AMEEX
+calls our webhook on every change, and the CMS also asks AMEEX now and then (no webhook needed).
+
+* The API Id and key are pasted once in the CMS (⚙️ → 🚚 AMEEX) and kept on the server only
+  (data/ameex.json, owner-only file), never in GitHub and never sent back to a browser.
+  AMANI_AMEEX_API_ID / AMANI_AMEEX_API_KEY in .env work too.
+* A key that starts with test_ reaches the AMEEX sandbox (fake SBX- parcels); the live key, the
+  real deliveries. Nothing else changes.
+* API: https://api.ameex.app/customer, headers C-Api-Id + C-Api-Key, form-encoded bodies.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+LOGGER = logging.getLogger("amani.ameex")
+BASE_URL = "https://api.ameex.app/customer"
+API_ID_PATTERN = re.compile(r"^\d{1,12}$")
+API_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_-]{10,200}$")
+CODE_PATTERN = re.compile(r"^[A-Za-z0-9-]{3,40}$")
+TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{20,80}$")
+CITIES_TTL = 12 * 3600
+REFRESH_EVERY = 15 * 60  # ask AMEEX for the statuses at most this often (when the CMS opens the orders)
+# AMEEX statuses after which a parcel does not move any more (not asked again)
+FINAL = frozenset({"DELIVERED", "RETURNED", "REFUNDED", "CANCELED", "CANCELED_TEAM"})
+# AMEEX status -> the order's own status in the CMS (others leave it as it is: a returned or
+# refused parcel is shown in red, and the owner decides whether the order is cancelled)
+NOT_PICKED_YET = frozenset({"DRAFT", "NEW_PARCEL", "WAITING_PICKUP"})
+
+
+class AmeexError(Exception):
+    """A message for the CMS (Darija, or AMEEX's own words)."""
+
+
+class Ameex:
+    def __init__(self, data_dir: Path) -> None:
+        self.path = Path(data_dir) / "ameex.json"
+        self._lock = threading.Lock()
+        self._cities: tuple[float, list[dict[str, Any]]] = (0.0, [])
+        self._refreshed = 0.0
+        self._settings = self._load()
+
+    # ------------------------------------------------------------ settings
+    def _load(self) -> dict[str, str]:
+        saved: dict[str, Any] = {}
+        try:
+            saved = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            LOGGER.exception("Could not read %s", self.path)
+        settings = {key: str(saved.get(key) or "") for key in ("api_id", "api_key", "webhook_secret", "token")}
+        if not settings["api_id"] and not settings["api_key"]:
+            settings["api_id"] = os.getenv("AMANI_AMEEX_API_ID", "").strip()
+            settings["api_key"] = os.getenv("AMANI_AMEEX_API_KEY", "").strip()
+        if not TOKEN_PATTERN.fullmatch(settings["token"]):
+            settings["token"] = secrets.token_urlsafe(24)  # our secret webhook address, kept from now on
+            try:
+                self._save(settings)
+            except OSError:
+                LOGGER.exception("Could not write %s", self.path)
+        return settings
+
+    def _save(self, settings: dict[str, str]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(settings, handle)
+        os.replace(temporary, self.path)
+
+    def configured(self) -> bool:
+        return bool(self._settings["api_id"] and self._settings["api_key"])
+
+    def summary(self, public_url: str) -> dict[str, Any]:
+        """What the CMS may see: never the key itself."""
+        key = self._settings["api_key"]
+        return {
+            "configured": self.configured(),
+            "mode": ("test" if key.startswith("test_") else "live") if key else "",
+            "api_id": self._settings["api_id"],
+            "key_end": key[-4:] if key else "",
+            "has_secret": bool(self._settings["webhook_secret"]),
+            "webhook_url": f"{public_url.rstrip('/')}/api/ameex/webhook/{self._settings['token']}" if public_url else "",
+        }
+
+    def save(self, api_id: Any, api_key: Any, webhook_secret: Any) -> None:
+        """Checks the Id and key with AMEEX before keeping them. An empty key keeps the old one."""
+        api_id, api_key = str(api_id or "").strip(), str(api_key or "").strip()
+        secret = str(webhook_secret or "").strip()
+        key = api_key or self._settings["api_key"]
+        if not API_ID_PATTERN.fullmatch(api_id):
+            raise AmeexError("API Id خاصو يكون غير أرقام (كتلقاه فـ AMEEX ← API).")
+        if not API_KEY_PATTERN.fullmatch(key):
+            raise AmeexError("المفتاح (API key) ماشي صحيح. نسخو كامل من AMEEX.")
+        if len(secret) > 200:
+            raise AmeexError("Webhook secret طويل بزاف.")
+        self._call("GET", "Delivery/Parcels/Statuts", api_id=api_id, api_key=key)  # raises when refused
+        with self._lock:
+            settings = dict(self._settings, api_id=api_id, api_key=key)
+            if secret:
+                settings["webhook_secret"] = secret
+            self._save(settings)
+            self._settings = settings
+            self._cities = (0.0, [])
+
+    def forget(self) -> None:
+        """Disconnect AMEEX (the parcels already sent keep their tracking codes)."""
+        with self._lock:
+            settings = dict(self._settings, api_id="", api_key="", webhook_secret="")
+            self._save(settings)
+            self._settings = settings
+            self._cities = (0.0, [])
+
+    # ------------------------------------------------------------ the API
+    def _call(self, method: str, path: str, form: dict[str, Any] | None = None,
+              api_id: str | None = None, api_key: str | None = None) -> dict[str, Any]:
+        api_id = self._settings["api_id"] if api_id is None else api_id
+        api_key = self._settings["api_key"] if api_key is None else api_key
+        if not api_id or not api_key:
+            raise AmeexError("AMEEX ما مربوطش. حط API Id والمفتاح فـ ⚙️ ← 🚚 AMEEX.")
+        body = urllib.parse.urlencode({k: v for k, v in (form or {}).items() if v not in (None, "")}).encode() if form else None
+        request = urllib.request.Request(f"{BASE_URL}/{path}", data=body, method=method, headers={
+            "C-Api-Id": api_id, "C-Api-Key": api_key, "Accept": "application/json",
+            "User-Agent": "AmaniShop/1.0",
+            **({"Content-Type": "application/x-www-form-urlencoded"} if body else {}),
+        })
+        try:
+            with urllib.request.urlopen(request, timeout=25) as response:
+                raw = response.read(5_000_000)
+        except urllib.error.HTTPError as exc:
+            raise AmeexError(f"AMEEX ما جاوبش (HTTP {exc.code}). عاود من بعد.") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise AmeexError("ما قدرناش نوصلو لـ AMEEX دابا. عاود من بعد.") from exc
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise AmeexError("AMEEX جاوب بشي حاجة ما مفهوماش. عاود من بعد.") from exc
+        if not isinstance(data, dict) or data.get("login") != "success":
+            raise AmeexError("AMEEX رفض API Id ولا المفتاح. تأكد منهم فـ ⚙️ ← 🚚 AMEEX.")
+        api = data.get("api")
+        if not isinstance(api, dict) or api.get("type") != "success":
+            message = str((api or {}).get("msg") or "").strip()[:200] if isinstance(api, dict) else ""
+            raise AmeexError(f"AMEEX: {message}" if message else "AMEEX رفض الطلب.")
+        return api
+
+    def cities(self) -> list[dict[str, Any]]:
+        """AMEEX's city list ({id, name}), kept 12 hours."""
+        with self._lock:
+            at, cities = self._cities
+            if cities and time.time() - at < CITIES_TTL:
+                return cities
+        raw = self._call("GET", "Delivery/Cities").get("cities") or {}
+        items = raw.values() if isinstance(raw, dict) else raw
+        cities = sorted(
+            ({"id": int(c["id"]), "name": str(c.get("name") or "")[:80]} for c in items
+             if isinstance(c, dict) and str(c.get("id", "")).isdigit()),
+            key=lambda c: c["name"].lower())
+        with self._lock:
+            self._cities = (time.time(), cities)
+        return cities
+
+    def city_name(self, city_id: int) -> str:
+        return next((c["name"] for c in self.cities() if c["id"] == city_id), "")
+
+    def add_parcel(self, *, receiver: str, phone: str, city: int, cod: str, address: str,
+                   product: str, comment: str, order_num: str) -> str:
+        """Creates the parcel; returns its tracking code."""
+        api = self._call("POST", "Delivery/Parcels/Action/Type/Add", {
+            "type": "SIMPLE", "receiver": receiver, "phone": phone, "city": city, "cod": cod,
+            "address": address, "product": product, "comment": comment, "order_num": order_num,
+        })
+        code = str(((api.get("data") or {}) if isinstance(api.get("data"), dict) else {}).get("code") or "")
+        if not CODE_PATTERN.fullmatch(code):
+            raise AmeexError("AMEEX ما رجعش رقم التتبع. شوف فـ AMEEX واش تزاد الكولي قبل ما تعاود.")
+        return code
+
+    def statuses(self, codes: list[str]) -> dict[str, dict[str, str]]:
+        """{code: {statut, name, color}} for up to 100 codes at a time."""
+        found: dict[str, dict[str, str]] = {}
+        codes = [c for c in codes if CODE_PATTERN.fullmatch(c)]
+        for start in range(0, len(codes), 100):
+            api = self._call("POST", "Delivery/Parcels/MassInfo", {"codes": ",".join(codes[start:start + 100])})
+            parcels = api.get("parcels") or {}
+            for code, info in (parcels.items() if isinstance(parcels, dict) else []):
+                if isinstance(info, dict) and info.get("statut"):
+                    found[str(code)] = clean_status(info.get("statut"), info.get("statut_name"), info.get("statut_color"))
+        return found
+
+    def refresh_due(self) -> bool:
+        """True (once) when it is time to ask AMEEX for the statuses again."""
+        with self._lock:
+            if not self.configured() or time.time() - self._refreshed < REFRESH_EVERY:
+                return False
+            self._refreshed = time.time()
+            return True
+
+    # ------------------------------------------------------------ the webhook
+    def webhook_allowed(self, token: str, raw_body: bytes, signature: str) -> bool:
+        """Our secret address, and AMEEX's signature when a webhook secret is set."""
+        if not hmac.compare_digest(token.encode(), self._settings["token"].encode()):
+            return False
+        secret = self._settings["webhook_secret"]
+        if not secret:
+            return True
+        match = re.fullmatch(r"\s*t=(\d+),\s*v1=([0-9a-fA-F]+)\s*", signature or "")
+        if not match:
+            return False
+        expected = hmac.new(secret.encode(), match.group(1).encode() + b"." + raw_body, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, match.group(2).lower())
+
+
+def clean_status(statut: Any, name: Any, color: Any) -> dict[str, str]:
+    statut = re.sub(r"[^A-Z_]", "", str(statut or "").upper())[:40]
+    color = str(color or "")
+    return {
+        "statut": statut,
+        "name": str(name or statut).strip()[:80],
+        "color": color if re.fullmatch(r"#[0-9a-fA-F]{3,8}", color) else "",
+    }
+
+
+def order_status_for(statut: str, current: str) -> str | None:
+    """The order's CMS status that follows an AMEEX status (None: leave it)."""
+    if current in {"cancelled", "delivered"}:
+        return None
+    if statut == "DELIVERED":
+        return "delivered"
+    if statut in NOT_PICKED_YET:
+        return "processing" if current in {"pending", "confirmed"} else None
+    if statut in FINAL or statut.startswith("CANCEL") or statut in {"REFUSE", "RETURNED", "PREPAR_RETURN"}:
+        return None
+    return "shipped" if current in {"pending", "confirmed", "processing"} else None

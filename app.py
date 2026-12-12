@@ -60,6 +60,9 @@ from cms_backend import CmsError, CmsService  # noqa: E402
 import product_inbox  # noqa: E402
 from assistant import ProductAssistant  # noqa: E402
 from product_inbox import ProductInbox  # noqa: E402
+from replay import ReplayStore  # noqa: E402
+from ameex import Ameex, AmeexError, clean_status as ameex_clean_status, order_status_for as ameex_order_status_for  # noqa: E402
+from ameex import FINAL as AMEEX_FINAL  # noqa: E402
 from ai_writer import AiWriter  # noqa: E402
 from translator import LANGUAGES as SHOP_LANGUAGES, Translator  # noqa: E402
 
@@ -596,9 +599,12 @@ class OrderStore:
                 """
             )
             columns = {row[1] for row in connection.execute("PRAGMA table_info(orders)")}
-            for column in ("visitor_id", "session_id"):
+            # 🚚 AMEEX: the parcel's tracking code, its last status and city (ameex.py)
+            for column in ("visitor_id", "session_id", "ameex_code", "ameex_status", "ameex_status_name",
+                           "ameex_color", "ameex_city", "ameex_at"):
                 if column not in columns:
                     connection.execute(f"ALTER TABLE orders ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_orders_ameex_code ON orders(ameex_code)")
 
     @staticmethod
     def _order_number() -> str:
@@ -636,6 +642,10 @@ class OrderStore:
             ],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
+            "ameex": {
+                "code": row["ameex_code"], "status": row["ameex_status"], "name": row["ameex_status_name"],
+                "color": row["ameex_color"], "city": row["ameex_city"], "at": row["ameex_at"],
+            } if row["ameex_code"] else None,
         }
 
     def delete_all_orders(self) -> int:
@@ -748,6 +758,43 @@ class OrderStore:
                 ).fetchall()
                 result.append(self._row_to_order(row, item_rows))
         return result
+
+    # ------------------------------------------------------------ 🚚 AMEEX
+    def set_ameex_parcel(self, order_id: str, code: str, city: str) -> bool:
+        """Keeps the tracking code; False when the order already has one (never sent twice)."""
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE orders SET ameex_code = ?, ameex_status = 'NEW_PARCEL', ameex_status_name = ?,"
+                " ameex_color = '', ameex_city = ?, ameex_at = ?, updated_at = ? WHERE order_id = ? AND ameex_code = ''",
+                (code, "Nouveau Colis", city, utc_now(), utc_now(), order_id))
+            return cursor.rowcount == 1
+
+    def ameex_codes_to_follow(self, final: frozenset[str]) -> list[str]:
+        """The parcels that can still move (sent in the last 60 days)."""
+        since = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT ameex_code, ameex_status FROM orders WHERE ameex_code != '' AND created_at >= ?",
+                (since,)).fetchall()
+        return [row["ameex_code"] for row in rows if row["ameex_status"] not in final][:500]
+
+    def update_ameex_status(self, code: str, status: dict[str, str]) -> dict[str, Any] | None:
+        """A parcel's new AMEEX status; the order's own status follows (see ameex.order_status_for)."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT order_id, status, ameex_status FROM orders WHERE ameex_code = ?", (code,)).fetchone()
+            if row is None:
+                return None
+            if row["ameex_status"] == status["statut"]:
+                return None
+            connection.execute(
+                "UPDATE orders SET ameex_status = ?, ameex_status_name = ?, ameex_color = ?, ameex_at = ?"
+                " WHERE ameex_code = ?",
+                (status["statut"], status["name"], status["color"], utc_now(), code))
+        follow = ameex_order_status_for(status["statut"], row["status"])
+        if follow:
+            return self.update_status(row["order_id"], follow)
+        return self.get_order(row["order_id"])
 
     def status_counts(self) -> dict[str, int]:
         with self._connect() as connection:
@@ -1194,8 +1241,10 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self._write_body(body)
 
-    def _send_cms(self, status: int, payload: dict[str, Any], cookie: str | None = None) -> None:
-        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    def _send_cms(self, status: int, payload: dict[str, Any] | bytes, cookie: str | None = None) -> None:
+        # bytes: JSON already written (a visit video, joined from its stored pieces)
+        body = payload if isinstance(payload, bytes) else json.dumps(
+            payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -1270,6 +1319,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                 self._read_json()  # read the (empty) body so the next request on this connection is clean
                 removed = self.server.analytics.reset()
                 orders = self.server.store.delete_all_orders()
+                self.server.replays.clear()  # 🎥 the visit videos too
                 self._send_cms(HTTPStatus.OK, {"ok": True, "removed": removed, "orders": orders})
                 return
             if path == "/api/cms/assistant/conversations" and method == "GET":
@@ -1344,7 +1394,8 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     self._write_body(body)
                     return
                 picked = (query.get("product") or [""])[0][:160]
-                overview = self.server.analytics.overview(start, end, picked, with_typing=True)
+                overview = self.server.analytics.overview(start, end, picked)
+                self.server.replays.mark(overview.get("journey"))  # 🎥 on the visits that have a video
                 titles = {str(p.get("pro-id123") or ""): str(p.get("title") or "")
                           for p in self.server.analytics.products_reader()}
                 with sqlite3.connect(self.server.config.db_path) as connection:
@@ -1360,13 +1411,13 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     "telegram": self.server.analytics.telegram_configured(),
                 })
                 return
-            if path == "/api/cms/typing" and method == "GET":
-                # ⌨️ one visit's typing in the order form, for the replay (▶️ on a visit card)
-                log = self.server.analytics.typing_log(
+            if path == "/api/cms/replay" and method == "GET":
+                # 🎥 one visit of the ad page, to watch like a video (🎥 on a visit card)
+                video = self.server.replays.visit(
                     (query.get("session") or [""])[0][:64], (query.get("product") or [""])[0][:160])
-                if log is None:
-                    raise CmsError(404, "ما كاين حتى كتابة مسجلة لهاد الزيارة.")
-                self._send_cms(HTTPStatus.OK, {"ok": True, **log})
+                if video is None:
+                    raise CmsError(404, "ما كاين حتى فيديو لهاد الزيارة.")
+                self._send_cms(HTTPStatus.OK, video)
                 return
             if path == "/api/cms/dashboard" and method == "GET":
                 self._send_cms(HTTPStatus.OK, {
@@ -1447,10 +1498,15 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     offset = int((query.get("offset") or ["0"])[0])
                 except ValueError:
                     raise CmsError(400, "طلب غير صالح.") from None
+                if self.server.ameex.refresh_due():  # 🚚 the parcels' statuses, asked in the background
+                    threading.Thread(target=self.server.ameex_refresh, daemon=True).start()
                 orders = self.server.store.list_orders(status=status, limit=limit, offset=offset)
                 self._send_cms(HTTPStatus.OK, {
                     "ok": True, "orders": orders, "counts": self.server.store.status_counts(),
                 })
+                return
+            if path.startswith("/api/cms/ameex") or re.fullmatch(r"/api/cms/orders/[a-fA-F0-9-]{20,}/ameex", path):
+                self._handle_cms_ameex(method, path)
                 return
             match = re.fullmatch(r"/api/cms/orders/([a-fA-F0-9-]{20,})", path)
             if match and method == "PATCH":
@@ -1468,6 +1524,97 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
         except (sqlite3.Error, OSError):
             LOGGER.exception("cms_error path=%s", path)
             self._send_cms(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "message": "خطأ في السيرفر. حاول مرة أخرى."})
+
+    def _handle_cms_ameex(self, method: str, path: str) -> None:
+        """🚚 AMEEX from the CMS (already logged in): settings, cities, send an order, refresh."""
+        ameex, store = self.server.ameex, self.server.store
+        public_url = next((o for o in self.server.config.allowed_origins if o.startswith("https://")), "")
+        try:
+            if path == "/api/cms/ameex" and method == "GET":
+                self._send_cms(HTTPStatus.OK, {"ok": True, **ameex.summary(public_url)})
+                return
+            if path == "/api/cms/ameex" and method == "PUT":
+                payload = self._read_json()
+                ameex.save(payload.get("api_id"), payload.get("api_key"), payload.get("webhook_secret"))
+                self._send_cms(HTTPStatus.OK, {"ok": True, **ameex.summary(public_url)})
+                return
+            if path == "/api/cms/ameex/forget" and method == "POST":
+                self._read_json()
+                ameex.forget()
+                self._send_cms(HTTPStatus.OK, {"ok": True, **ameex.summary(public_url)})
+                return
+            if path == "/api/cms/ameex/cities" and method == "GET":
+                self._send_cms(HTTPStatus.OK, {"ok": True, "cities": ameex.cities()})
+                return
+            if path == "/api/cms/ameex/refresh" and method == "POST":
+                self._read_json()
+                self._send_cms(HTTPStatus.OK, {"ok": True, "updated": self.server.ameex_refresh(quiet=False)})
+                return
+            match = re.fullmatch(r"/api/cms/orders/([a-fA-F0-9-]{20,})/ameex", path)
+            if match and method == "POST":
+                payload = self._read_json()  # first: the body never stays on the connection
+                order = store.get_order(match.group(1))
+                if order is None:
+                    raise CmsError(404, "الطلب غير موجود.")
+                if order.get("ameex"):
+                    raise CmsError(409, f"هاد الطلب تصيفط من قبل لـ AMEEX ({order['ameex']['code']}).")
+                if order["status"] == "cancelled":
+                    raise CmsError(400, "هاد الطلب ملغي.")
+                try:
+                    city = int(payload.get("city"))
+                except (TypeError, ValueError):
+                    raise CmsError(400, "ختار المدينة من اللائحة ديال AMEEX.") from None
+                city_name = ameex.city_name(city)
+                if not city_name:
+                    raise CmsError(400, "ختار المدينة من اللائحة ديال AMEEX.")
+                try:
+                    cod = money_decimal(payload.get("cod"), "cod")
+                except OrderValidationError:
+                    raise CmsError(400, "المبلغ اللي خاص يتخلص ماشي صحيح.") from None
+                text = lambda key, most: optional_text(payload.get(key), max_length=most)  # noqa: E731
+                receiver, phone = text("receiver", 120), text("phone", 30)
+                if not receiver:
+                    raise CmsError(400, "كتب سمية الزبون.")
+                if len(re.sub(r"\D", "", phone)) < 9:
+                    raise CmsError(400, "AMEEX كتطلب رقم الهاتف فيه 9 أرقام على الأقل.")
+                code = ameex.add_parcel(
+                    receiver=receiver, phone=phone, city=city, cod=f"{cod:.2f}", address=text("address", 400),
+                    product=text("product", 300), comment=text("comment", 300), order_num=order["order_number"])
+                if not store.set_ameex_parcel(order["order_id"], code, city_name):
+                    raise CmsError(409, f"هاد الطلب تصيفط من قبل. الكولي الجديد: {code} (شوفو فـ AMEEX).")
+                if order["status"] in {"pending", "confirmed"}:
+                    store.update_status(order["order_id"], "processing")
+                self._send_cms(HTTPStatus.OK, {"ok": True, "order": store.get_order(order["order_id"])})
+                return
+            raise CmsError(404, "Route not found.")
+        except AmeexError as exc:
+            self._send_cms(HTTPStatus.BAD_GATEWAY, {"ok": False, "message": str(exc)})
+
+    def _handle_ameex_webhook(self, token: str) -> None:
+        """🚚 AMEEX tells us a parcel's new status (form-encoded POST). Always a short answer."""
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(length) if 0 < length <= 65_536 else b""
+        if not raw or not self.server.ameex.webhook_allowed(token, raw, self.headers.get("X-Ameex-Signature", "")):
+            self._send_error(HTTPStatus.NOT_FOUND, "Route not found.")
+            return
+        fields = {k.upper(): v[0] for k, v in parse_qs(raw.decode("utf-8", "replace")).items() if v}
+        code = fields.get("CODE", "")
+        if re.fullmatch(r"[A-Za-z0-9-]{3,40}", code) and fields.get("STATUT"):
+            try:
+                self.server.store.update_ameex_status(code, ameex_clean_status(
+                    fields.get("STATUT"), fields.get("STATUT_NAME"), fields.get("STATUT_COLOR")))
+            except (sqlite3.Error, OrderValidationError):
+                LOGGER.exception("AMEEX webhook could not be applied")
+        body = b"OK"
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _request_host(self) -> str:
         host = (self.headers.get("Host") or "").strip().lower()
@@ -1708,10 +1855,17 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             return
-        if path == "/api/typing":
-            # ⌨️ the order form of the ad page, letter by letter (only the CMS can read it). Always 204.
+        webhook = re.fullmatch(r"/api/ameex/webhook/([A-Za-z0-9_-]{20,80})", path)
+        if webhook:
+            self._handle_ameex_webhook(webhook.group(1))
+            return
+        if path == "/api/rec":
+            # 🎥 a piece of a visit's video (the ad page), watched only in the CMS. Always 204:
+            # never tell a client whether it was kept (bad or excessive pieces are dropped).
             try:
-                self.server.analytics.record_typing(self._read_json(), self._get_client_ip())
+                payload = self._read_json()
+                if not self.server.analytics.ignored(payload.get("v"), payload.get("me")):
+                    self.server.replays.add(payload, self._get_client_ip())
             except (OrderValidationError, sqlite3.Error):
                 pass
             self.send_response(HTTPStatus.NO_CONTENT)
@@ -1750,12 +1904,17 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             if result is None:
                 self._send_error(HTTPStatus.BAD_REQUEST, "This link has expired. Open it again from the CMS.")
             else:
+                if result.get("ignored"):
+                    try:
+                        self.server.replays.forget(payload.get("v"))  # its earlier visit videos go too
+                    except sqlite3.Error:
+                        LOGGER.exception("Could not remove the owner's visit videos")
                 self._send_json({"ok": True, **result})
             return
         if path == "/api/intake/product":
             self._handle_intake()
             return
-        if path == "/api/product-clicks":
+        if path in {"/api/product-clicks", "/api/typing"}:
             # Old pages still in visitors' browsers: accept and ignore.
             self.send_response(HTTPStatus.NO_CONTENT)
             self.end_headers()
@@ -1842,6 +2001,22 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
 
 
 class AmaniHTTPServer(ThreadingHTTPServer):
+    def ameex_refresh(self, quiet: bool = True) -> int:
+        """🚚 Asks AMEEX for the parcels that can still move; returns how many orders changed."""
+        changed = 0
+        try:
+            codes = self.store.ameex_codes_to_follow(AMEEX_FINAL)
+            for code, status in (self.ameex.statuses(codes) if codes else {}).items():
+                if self.store.update_ameex_status(code, status):
+                    changed += 1
+        except AmeexError as exc:
+            LOGGER.warning("AMEEX refresh: %s", exc)
+            if not quiet:
+                raise
+        except sqlite3.Error:
+            LOGGER.exception("AMEEX refresh failed")
+        return changed
+
     daemon_threads = True
     allow_reuse_address = True
     # Python's default is 5: a burst of visitors got "connection reset".
@@ -1868,6 +2043,8 @@ class AmaniHTTPServer(ThreadingHTTPServer):
         self.inbox.ai = self.ai  # new inbox cards get their name from the photo
         self.translator = Translator(self.cms.content, self.ai)  # shop texts in ar / fr / en
         self.assistant = ProductAssistant(config.db_path)  # 💬 "ask any question" on the ad page (OpenRouter)
+        self.replays = ReplayStore(config.db_path.with_name("replays.sqlite3"))  # 🎥 visit videos (CMS only)
+        self.ameex = Ameex(config.db_path.parent)  # 🚚 AMEEX delivery (keys in data/ameex.json)
         super().__init__((config.host, config.port), AmaniRequestHandler)
 
 

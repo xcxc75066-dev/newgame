@@ -53,6 +53,7 @@
     box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
     tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    truck: '<path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',
     dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
     bag: '<path d="M6 8h12l-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
@@ -315,10 +316,10 @@
   $('shopLink').querySelector('small').textContent = shopBase().replace(/^https?:\/\//, '');
 
   // ---------------------------------------------------------------- navigation
-  const VIEWS = ['home', 'orders', 'products', 'stats', 'more', 'categories', 'history', 'inbox', 'banners', 'types', 'chats'];
+  const VIEWS = ['home', 'orders', 'products', 'stats', 'more', 'categories', 'history', 'inbox', 'banners', 'types', 'chats', 'ameex'];
   function switchTab(name) {
     state.tab = name;
-    const navName = ['categories', 'history', 'banners', 'types', 'chats'].includes(name) ? 'more' : name === 'inbox' ? 'products' : name;
+    const navName = ['categories', 'history', 'banners', 'types', 'chats', 'ameex'].includes(name) ? 'more' : name === 'inbox' ? 'products' : name;
     document.querySelectorAll('#navTabs button[data-tab]').forEach((button) => {
       const active = button.dataset.tab === navName;
       button.classList.toggle('active', active);
@@ -336,6 +337,7 @@
     if (name === 'banners') loadBanners();
     if (name === 'types') renderTypesTab();
     if (name === 'chats') loadChats();
+    if (name === 'ameex') loadAmeexTab();
   }
 
   // ---------------------------------------------------------- 💬 customers' chats with the assistant
@@ -1669,6 +1671,7 @@
     if (state.orders.status) params.set('status', state.orders.status);
     renderStages();
     if (reset) $('orderList').replaceChildren(h('div', { class: 'spinner' }));
+    if (reset) loadAmeexSummary();
     try {
       const data = await api(`/orders?${params}`);
       state.orders.items.push(...data.orders);
@@ -1780,6 +1783,7 @@
             h('span', { text: money(item.line_total) }));
         })),
         h('div', { class: 'order-address' }, icon('pin'), h('span', { text: order.customer.address })),
+        ameexLine(order),
         h('div', { class: 'order-actions' },
           next ? h('button', { type: 'button', class: 'btn primary', icon: 'check', onclick: () => changeStatus(order, next[0]) }, next[1]) : null,
           h('a', { class: 'icon-btn', href: `tel:${order.customer.phone.replace(/[^0-9+]/g, '')}`, 'aria-label': `عيط لـ ${order.customer.phone}`, title: order.customer.phone, icon: 'phone' }),
@@ -1787,6 +1791,190 @@
           select)
       );
     }));
+  }
+
+  // ----------------------------------------------------------------- 🚚 AMEEX
+  // A confirmed order goes to AMEEX in one tap (ameex.py): the tracking code comes back and is kept
+  // on the order; the parcel's status then follows by itself (AMEEX's webhook + a refresh now and then).
+  let ameexInfo = null;
+  let ameexCities = null;
+  async function loadAmeexSummary() {
+    try { ameexInfo = await api('/ameex'); } catch (_) { ameexInfo = null; }
+    $('ameexRefresh').hidden = !(ameexInfo && ameexInfo.configured);
+    if (state.tab === 'orders' && state.orders.items.length) renderOrders();
+  }
+  $('ameexRefresh').addEventListener('click', async () => {
+    $('ameexRefresh').disabled = true;
+    try {
+      const data = await api('/ameex/refresh', { method: 'POST', body: {} });
+      toast(data.updated ? `تبدلات الحالة ديال ${data.updated} كولي ✓` : 'ما تبدل والو فالكوليات', 'success');
+      if (data.updated) loadOrders(true);
+    } catch (error) { toast(error.message, 'error'); }
+    finally { $('ameexRefresh').disabled = false; }
+  });
+
+  function ameexLine(order) {
+    const parcel = order.ameex;
+    if (parcel) {
+      const pill = h('span', { class: 'ameex-status', text: parcel.name || parcel.status });
+      if (parcel.color) pill.style.setProperty('--st', parcel.color);
+      return h('div', { class: 'ameex-line' }, icon('truck'),
+        h('b', { class: 'ameex-code', text: parcel.code }), pill,
+        parcel.city ? h('small', { text: parcel.city }) : null,
+        h('button', { type: 'button', class: 'icon-btn small', 'aria-label': 'نسخ رقم التتبع', title: 'نسخ رقم التتبع', icon: 'copy',
+          onclick: async () => {
+            try { await navigator.clipboard.writeText(parcel.code); toast('تنسخ رقم التتبع ✓', 'success'); }
+            catch (_) { toast(parcel.code, 'success'); }
+          } }));
+    }
+    if (!ameexInfo || !ameexInfo.configured || !['pending', 'confirmed', 'processing'].includes(order.status)) return null;
+    return h('button', { type: 'button', class: 'btn secondary block ameex-send', icon: 'truck', onclick: () => openAmeexSend(order) },
+      ameexInfo.mode === 'test' ? 'صيفط لـ AMEEX (تجربة)' : 'صيفط لـ AMEEX');
+  }
+
+  // the city written by the buyer (often in Arabic) → AMEEX's list
+  const CITY_WORDS = {
+    'الدار البيضاء': 'Casablanca', 'البيضاء': 'Casablanca', 'كازا': 'Casablanca', 'كازابلانكا': 'Casablanca', 'casa': 'Casablanca',
+    'الرباط': 'Rabat', 'سلا': 'Sale', 'تمارة': 'Temara', 'القنيطرة': 'Kenitra', 'المحمدية': 'Mohammedia',
+    'الجديدة': 'El Jadida', 'ازمور': 'Azemmour', 'أزمور': 'Azemmour', 'مراكش': 'Marrakech', 'فاس': 'Fes', 'مكناس': 'Meknes',
+    'طنجة': 'Tanger', 'تطوان': 'Tetouan', 'أكادير': 'Agadir', 'اكادير': 'Agadir', 'وجدة': 'Oujda', 'الناظور': 'Nador',
+    'آسفي': 'Safi', 'اسفي': 'Safi', 'بني ملال': 'Beni Mellal', 'خريبكة': 'Khouribga', 'سطات': 'Settat', 'برشيد': 'Berrechid',
+    'العرائش': 'Larache', 'القصر الكبير': 'Ksar El Kebir', 'الحسيمة': 'Al Hoceima', 'تازة': 'Taza', 'الصويرة': 'Essaouira',
+    'ورزازات': 'Ouarzazate', 'الراشيدية': 'Errachidia', 'العيون': 'Laayoune', 'الداخلة': 'Dakhla', 'كلميم': 'Guelmim',
+    'تيزنيت': 'Tiznit', 'تارودانت': 'Taroudant', 'إنزكان': 'Inezgane', 'انزكان': 'Inezgane', 'الفقيه بن صالح': 'Fquih Ben Salah',
+    'خنيفرة': 'Khenifra', 'إفران': 'Ifrane', 'ايفران': 'Ifrane', 'سيدي قاسم': 'Sidi Kacem', 'سيدي سليمان': 'Sidi Slimane',
+    'الخميسات': 'Khemisset', 'بركان': 'Berkane', 'تاوريرت': 'Taourirt', 'وزان': 'Ouezzane', 'شفشاون': 'Chefchaouen',
+    'المضيق': 'M Diq', 'الفنيدق': 'Fnideq', 'مرتيل': 'Martil', 'بنسليمان': 'Benslimane', 'بوزنيقة': 'Bouznika'
+  };
+  const plain = (text) => String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f\u064b-\u065f]/g, '')
+    .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/[^a-z0-9\u0621-\u064a]+/g, ' ').trim(); // letters only (، and the like are spaces)
+  function guessCity(address, cities) {
+    const text = ` ${plain(address)} `;
+    let best = null;
+    const consider = (name, city) => { if (city && text.includes(` ${plain(name)} `) && (!best || name.length > best.length)) best = { length: name.length, city }; };
+    const byName = new Map(cities.map((c) => [plain(c.name), c]));
+    Object.entries(CITY_WORDS).forEach(([word, latin]) => consider(word, byName.get(plain(latin))));
+    cities.forEach((c) => consider(c.name, c));
+    return best ? best.city : null;
+  }
+
+  async function openAmeexSend(order) {
+    const holder = h('div', { class: 'replay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'صيفط لـ AMEEX' });
+    const panel = h('div', { class: 'replay-panel ameex-panel' }, h('div', { class: 'spinner' }));
+    const close = () => { holder.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (event) => { if (event.key === 'Escape') close(); };
+    holder.addEventListener('click', (event) => { if (event.target === holder) close(); });
+    document.addEventListener('keydown', onKey);
+    holder.append(panel);
+    document.body.append(holder);
+    try {
+      if (!ameexCities) ameexCities = (await api('/ameex/cities')).cities;
+    } catch (error) {
+      panel.replaceChildren(h('p', { class: 'empty', text: error.message }));
+      return;
+    }
+    const guess = guessCity(order.customer.address, ameexCities);
+    const field = (label, input) => h('label', { class: 'field' }, h('span', { text: label }), input);
+    const products = order.items.map((item) => {
+      const variants = (item.variants || []).map((v) => v.option).filter(Boolean).join(' ');
+      return `${item.quantity}× ${item.title}${variants ? ` ${variants}` : ''}`;
+    }).join(' + ');
+    const receiver = h('input', { type: 'text', value: order.customer.name, maxlength: '120' });
+    const phone = h('input', { type: 'tel', value: order.customer.phone, maxlength: '30', dir: 'ltr' });
+    const search = h('input', { type: 'search', placeholder: 'قلب على المدينة…', value: guess ? guess.name : '' });
+    const city = h('select', { 'aria-label': 'المدينة' });
+    const fill = () => {
+      const q = plain(search.value);
+      const list = ameexCities.filter((c) => !q || plain(c.name).includes(q)).slice(0, 80);
+      const keep = city.value;
+      city.replaceChildren(h('option', { value: '', text: list.length ? '— ختار المدينة —' : 'ما لقينا حتى مدينة' }),
+        ...list.map((c) => h('option', { value: String(c.id), text: c.name })));
+      if (list.some((c) => String(c.id) === keep)) city.value = keep;
+      else if (guess && list.some((c) => c.id === guess.id)) city.value = String(guess.id);
+      else if (list.length === 1) city.value = String(list[0].id);
+    };
+    search.addEventListener('input', fill);
+    fill();
+    const address = h('textarea', { rows: '2', maxlength: '400', value: order.customer.address });
+    const cod = h('input', { type: 'number', min: '0', step: '0.01', value: String(Number(order.total)), dir: 'ltr' });
+    const product = h('input', { type: 'text', value: products.slice(0, 300), maxlength: '300' });
+    const comment = h('input', { type: 'text', value: '', maxlength: '300', placeholder: 'مثلاً: عيط قبل ما تجي' });
+    const send = h('button', { type: 'button', class: 'btn primary block', icon: 'truck' }, 'صيفط دابا');
+    send.addEventListener('click', async () => {
+      if (!city.value) { toast('ختار المدينة من اللائحة', 'error'); city.focus(); return; }
+      send.disabled = true;
+      try {
+        const data = await api(`/orders/${order.order_id}/ameex`, { method: 'POST', body: {
+          city: Number(city.value), receiver: receiver.value, phone: phone.value, address: address.value,
+          cod: cod.value, product: product.value, comment: comment.value
+        } });
+        Object.assign(order, data.order);
+        close();
+        toast(`تصيفط ✓ رقم التتبع: ${data.order.ameex.code}`, 'success');
+        loadOrders(true);
+      } catch (error) {
+        toast(error.message, 'error');
+        send.disabled = false;
+      }
+    });
+    panel.replaceChildren(
+      h('div', { class: 'replay-head' },
+        h('div', { class: 'grow' }, h('h2', { text: '🚚 صيفط لـ AMEEX' }),
+          h('small', { text: `${order.order_number}${ameexInfo && ameexInfo.mode === 'test' ? ' · تجربة (ما كيتصيفط والو بصح)' : ''}` })),
+        h('button', { type: 'button', class: 'icon-btn small', 'aria-label': 'سد', icon: 'close', onclick: close })),
+      field('السمية', receiver), field('التيليفون', phone),
+      h('div', { class: 'field' }, h('span', { text: guess ? `المدينة (لقيناها فالعنوان: ${guess.name})` : 'المدينة (ما لقيناهاش فالعنوان، قلب عليها)' }), search, city),
+      field('العنوان', address), field('المبلغ اللي يخلص الزبون (DH)', cod), field('المنتوج', product), field('ملاحظة للموزع', comment),
+      send);
+  }
+
+  async function loadAmeexTab() {
+    const body = $('ameexBody');
+    body.replaceChildren(h('div', { class: 'spinner' }));
+    let info;
+    try { info = await api('/ameex'); } catch (error) { body.replaceChildren(h('p', { class: 'empty', text: error.message })); return; }
+    ameexInfo = info;
+    const apiId = h('input', { type: 'text', inputmode: 'numeric', value: info.api_id || '', dir: 'ltr', placeholder: '35161' });
+    const apiKey = h('input', { type: 'password', autocomplete: 'off', dir: 'ltr', placeholder: info.configured ? `•••• ${info.key_end} (خليه خاوي باش يبقى)` : 'test_… ولا المفتاح الحقيقي' });
+    const secret = h('input', { type: 'password', autocomplete: 'off', dir: 'ltr', placeholder: info.has_secret ? '•••• (محطوط)' : 'اختياري' });
+    const save = h('button', { type: 'button', class: 'btn primary block' }, 'حفظ وتجربة');
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      try {
+        await api('/ameex', { method: 'PUT', body: { api_id: apiId.value, api_key: apiKey.value, webhook_secret: secret.value } });
+        ameexCities = null;
+        toast('AMEEX مربوط ✓', 'success');
+        loadAmeexTab();
+      } catch (error) { toast(error.message, 'error'); save.disabled = false; }
+    });
+    const field = (label, input, hint) => h('label', { class: 'field' }, h('span', { text: label }), input, hint ? h('small', { class: 'hint', text: hint }) : null);
+    const status = info.configured
+      ? h('p', { class: 'ameex-state ok', text: info.mode === 'test' ? '🧪 مربوط بمفتاح التجربة: الكوليات كيكونو غير ديال التجربة (SBX-)، ما كيتصيفط والو بصح.' : '✅ مربوط بالمفتاح الحقيقي: الكوليات كيتصيفطو بصح.' })
+      : h('p', { class: 'ameex-state', text: 'ما مربوطش. حط API Id والمفتاح من AMEEX ← المطوّر / API.' });
+    const parts = [status,
+      h('fieldset', { class: 'card' },
+        field('API Id', apiId),
+        field('المفتاح (API key)', apiKey, 'كيتحفظ فالسيرفر بوحدو، وما كيبانش مرة أخرى.'),
+        field('Webhook secret', secret, 'اختياري: إلا درتيه فـ AMEEX، حطو هنا باش نتأكدو أن الحالات جاية من AMEEX.'),
+        save)];
+    if (info.webhook_url) {
+      parts.push(h('fieldset', { class: 'card' },
+        h('b', { text: 'رابط الـ Webhook' }),
+        h('small', { class: 'hint', text: 'لصقو فـ AMEEX (خانة Webhook) باش الحالة ديال كل كولي توصل هنا بوحدها:' }),
+        h('code', { class: 'ameex-url', text: info.webhook_url }),
+        h('button', { type: 'button', class: 'btn secondary', icon: 'copy', onclick: async () => {
+          try { await navigator.clipboard.writeText(info.webhook_url); toast('تنسخ ✓', 'success'); }
+          catch (_) { toast('نسخو بيدك', 'error'); }
+        } }, 'نسخ الرابط')));
+    }
+    if (info.configured) {
+      parts.push(h('button', { type: 'button', class: 'btn ghost block danger', onclick: async () => {
+        if (!confirm('تحيد الربط مع AMEEX؟ الكوليات اللي تصيفطو كيبقاو عندهم رقم التتبع.')) return;
+        try { await api('/ameex/forget', { method: 'POST', body: {} }); toast('تحيد الربط', 'success'); loadAmeexTab(); }
+        catch (error) { toast(error.message, 'error'); }
+      } }, 'حيد الربط'));
+    }
+    body.replaceChildren(...parts);
   }
 
   // ----------------------------------------------------------------- history
@@ -2103,7 +2291,7 @@
 
   // 🗑 the whole site from zero: statistics AND orders
   $('resetStatsBtn').addEventListener('click', async () => {
-    const typed = prompt('⚠️ صفّر الموقع كامل؟\nكيتمسحو كاع الإحصائيات (الزيارات، المشاهدات، الكليكات) وكاع الطلبات، وما كيرجعوش.\nالمنتوجات والستوك ما كيتقاسوش.\n\nباش تأكد، كتب: صفر');
+    const typed = prompt('⚠️ صفّر الموقع كامل؟\nكيتمسحو كاع الإحصائيات (الزيارات، المشاهدات، الكليكات، الفيديوهات) وكاع الطلبات، وما كيرجعوش.\nالمنتوجات والستوك ما كيتقاسوش.\n\nباش تأكد، كتب: صفر');
     if (typed === null) return;
     if (typed.trim() !== 'صفر') { toast('ما تصفر والو: خاصك تكتب «صفر»', 'error'); return; }
     try {
@@ -2233,7 +2421,8 @@
                 h('b', { text: v.ordered ? '✅ طلب' : '❌ ما طلبش' }),
                 h('small', { text: `${clock(v.when)} · ${v.source} · ${v.device}${pick === '*' ? ` · ${v.product}` : ''}` })),
               h('div', { class: 'journey-steps' }, ...v.path.map((st) => h('span', { text: `${st.label} ${secs(st.s)}` }))),
-              v.typing ? typedBlock(v) : null))));
+              v.video ? h('button', { type: 'button', class: 'video-btn', icon: 'video', onclick: () => openVideo(v) },
+                'شوف الفيديو', h('small', { text: mmss(v.video.seconds * 1000) })) : null))));
         };
         const select = h('select', { class: 'journey-pick', 'aria-label': 'المنتوج',
           onchange: (e) => { pick = e.target.value; try { localStorage.setItem('amani-journey-product', pick); } catch (_) { /* ignore */ } draw(); } },
@@ -2260,181 +2449,187 @@
     }
   }
 
-  // ------------------------------------------------------------ ⌨️ typing replay
-  // The order form of the ad page (name, phone, address), letter by letter: on each visit card,
-  // what was typed, and a button that plays it again like a video, with the seconds between presses.
-  const TYPED_FIELDS = [['n', 'الاسم الكامل', 'الاسم'], ['p', 'رقم الهاتف', 'الهاتف'], ['a', 'المدينة والعنوان', 'العنوان']];
-  const shown = (text) => String(text).replace(/ /g, '␣');
-  const seconds = (ms) => {
-    const s = ms / 1000;
-    if (s < 10) return `${s.toFixed(1)}ث`;
-    if (s < 60) return `${Math.round(s)}ث`;
-    return `${Math.floor(s / 60)}د ${Math.round(s % 60)}ث`;
-  };
-
-  function typedBlock(v) {
-    const t = v.typing;
-    const fields = (t.fields || []).map((f, i) => (f.value ? h('span', { class: 'typed-field' },
-      h('small', { text: `${TYPED_FIELDS[i][2]}: ` }), h('bdi', { text: f.value }), f.gone ? h('em', { text: ' (ما بقاش فالخانة)' }) : null) : null));
-    const counts = [`⌨️ ${t.letters} حرف`, t.deleted ? `⌫ ${t.deleted} مسح` : '', t.pasted ? `📋 ${t.pasted} لصق` : '',
-      t.filled ? `✨ ${t.filled} تعبئة تلقائية` : '', t.pages > 1 ? `🔄 حل الصفحة ${t.pages} مرات` : ''].filter(Boolean).join(' · ');
-    return h('div', { class: 'typed' },
-      h('div', { class: 'typed-fields' }, h('b', { text: '📝 شنو كتب:' }), ...fields),
-      h('div', { class: 'typed-foot' }, h('small', { class: 'muted', text: counts }),
-        h('button', { type: 'button', class: 'typed-play', icon: 'play', onclick: () => openReplay(v) }, 'شوف كيفاش كتب')));
+  // ------------------------------------------------------------ 🎥 visit videos
+  // Each visit of the ad page, recorded in the buyer's phone (rrweb, /assets/rrweb): the page exactly
+  // as it was on the screen, every scroll, every tap (red) and swipe (blue line), every letter typed.
+  // Played here like a video. The recorded page runs in a sandbox (no scripts can run in it).
+  const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const SWIPE = 'rgba(30, 136, 229, .9)'; // the blue line of a swipe (the red of a tap is in app.css)
+  let replayLib = null;
+  function loadReplayer() {
+    if (window.rrwebReplay) return Promise.resolve(window.rrwebReplay);
+    if (!replayLib) {
+      replayLib = new Promise((resolve, reject) => {
+        const script = h('script', { src: '/assets/rrweb/replay.min.js?v=2.2.2' });
+        script.addEventListener('load', () => (window.rrwebReplay ? resolve(window.rrwebReplay) : reject(new Error('تعذر تشغيل الفيديو.'))));
+        script.addEventListener('error', () => { replayLib = null; script.remove(); reject(new Error('تعذر تحميل مشغل الفيديو. عاود من بعد.')); });
+        document.head.append(script);
+      });
+    }
+    return replayLib;
   }
 
-  async function openReplay(v) {
-    let timer = 0;
+  // the page's own photos and fonts are loaded from here (this address serves them too)
+  function localUrls(pages) {
+    let origin = '';
+    for (const events of pages) {
+      const meta = events.find((e) => e && e.type === 4 && e.data && typeof e.data.href === 'string');
+      if (meta) { try { origin = new URL(meta.data.href).origin; } catch (_) { origin = ''; } break; }
+    }
+    if (!/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin) || origin === location.origin) return pages;
+    return JSON.parse(JSON.stringify(pages).split(`${origin}/`).join('/'));
+  }
+
+  // the openings of the page one after the other, each from the moment it was recorded whole
+  function timeline(pages) {
+    const openings = [];
+    for (const events of pages) {
+      events.sort((a, b) => a.timestamp - b.timestamp);
+      const full = events.findIndex((e) => e.type === 2);
+      if (full < 0) continue;
+      let start = full;
+      for (let i = full - 1; i >= 0; i--) { if (events[i].type === 4) { start = i; break; } }
+      if (events.length - start >= 2) openings.push(events.slice(start));
+    }
+    openings.sort((a, b) => a[0].timestamp - b[0].timestamp);
+    const all = [];
+    for (const events of openings) {
+      // two tabs open at the same time: the second one plays after the first
+      const last = all.length ? all[all.length - 1].timestamp : 0;
+      const shift = all.length && events[0].timestamp <= last ? last + 500 - events[0].timestamp : 0;
+      for (const e of events) { e.timestamp += shift; all.push(e); }
+    }
+    return { events: all, pages: openings.length };
+  }
+
+  async function openVideo(v) {
+    let replayer = null;
+    let ticker = 0;
     let playing = false;
-    const stop = () => { playing = false; clearTimeout(timer); };
-    const holder = h('div', { class: 'replay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'كيفاش كتب الفورم' });
-    const panel = h('div', { class: 'replay-panel' });
+    let total = 0;
+    let size = null; // the phone's screen, as recorded
+    let stage = null;
+    const holder = h('div', { class: 'replay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'فيديو الزيارة' });
+    const panel = h('div', { class: 'replay-panel video' });
     const onKey = (event) => { if (event.key === 'Escape') close(); };
-    const close = () => { stop(); holder.remove(); document.removeEventListener('keydown', onKey); };
+    const onResize = () => fit();
+    const close = () => {
+      clearInterval(ticker);
+      try { if (replayer) replayer.destroy(); } catch (_) { /* already gone */ }
+      replayer = null;
+      holder.remove();
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+    };
     const head = h('div', { class: 'replay-head' },
-      h('div', { class: 'grow' }, h('h2', { text: '⌨️ كيفاش كتب الفورم' }),
-        h('small', { text: `${v.ordered ? '✅ طلب' : '❌ ما طلبش'} · ${v.device}${v.product ? ` · ${v.product}` : ''}` })),
+      h('div', { class: 'grow' }, h('h2', { text: '🎥 الزيارة كيف ما كانت' }),
+        h('small', { text: [v.ordered ? '✅ طلب' : '❌ ما طلبش', v.source, v.device, v.product].filter(Boolean).join(' · ') })),
       h('button', { type: 'button', class: 'icon-btn small', 'aria-label': 'سد', icon: 'close', onclick: () => close() }));
     holder.addEventListener('click', (event) => { if (event.target === holder) close(); });
     document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
     panel.append(head, h('div', { class: 'spinner' }));
     holder.append(panel);
     document.body.append(holder);
 
-    let data;
+    let video;
     try {
-      data = await api(`/typing?session=${encodeURIComponent(v.session)}&product=${encodeURIComponent(v.slug)}`);
-    } catch (error) {
-      panel.replaceChildren(head, h('p', { class: 'empty', text: error.message }));
-      return;
-    }
-
-    // every change becomes one "frame": the three fields after it, where the cursor is, what happened
-    const values = { n: '', p: '', a: '' };
-    const frames = [];
-    for (const [t, f, pos, del, ins, kind] of data.ops || []) {
-      const gap = frames.length ? t - frames[frames.length - 1].t : 0;
-      if (kind === 'r') {
-        values.n = ''; values.p = ''; values.a = '';
-        frames.push({ t, gap, f: '', caret: 0, values: { ...values }, kind: 'r', what: '🔄 حل الصفحة من جديد (الخانات خاويين)' });
-        continue;
-      }
-      if (!(f in values)) continue;
-      const before = values[f];
-      const at = Math.min(pos, before.length);
-      const removed = before.slice(at, at + del);
-      values[f] = before.slice(0, at) + ins + before.slice(at + del);
-      let what;
-      let type = 'i';
-      if (kind === 'p') what = `📋 لصق «${shown(ins)}»`;
-      else if (kind === 'f') what = `✨ تعبّات بوحدها «${shown(ins)}»`;
-      else if (ins && removed) what = `✏️ بدل «${shown(removed)}» بـ «${shown(ins)}»`;
-      else if (ins) what = `كتب «${shown(ins)}»`;
-      else { what = `⌫ مسح «${shown(removed)}»`; type = 'd'; }
-      frames.push({ t, gap, f, caret: at + ins.length, values: { ...values }, kind: type, what });
-    }
-    if (!frames.length) {
-      panel.replaceChildren(head, h('p', { class: 'empty', text: 'ما كاين حتى كتابة مسجلة لهاد الزيارة.' }));
-      return;
-    }
-
-    const typedLetters = frames.filter((x) => x.kind === 'i').length;
-    const erased = frames.filter((x) => x.kind === 'd').length;
-    const longest = frames.reduce((best, x, i) => (i && x.gap > best.gap ? { gap: x.gap, i } : best), { gap: 0, i: 0 });
-    const opened = (() => { try { return new Date(data.opened * 1000).toLocaleString('fr-MA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } })();
-    const summary = h('div', { class: 'replay-sum' },
-      opened ? h('span', { text: `🕒 ${opened}` }) : null,
-      h('span', { text: `🔢 ${frames.length} ضغطة` }),
-      h('span', { text: `⌨️ ${typedLetters} كتابة` }),
-      erased ? h('span', { text: `⌫ ${erased} مسح` }) : null,
-      h('span', { text: `⏱ من أول حرف لآخر حرف: ${seconds(frames[frames.length - 1].t - frames[0].t)}` }),
-      longest.gap >= 2000 ? h('span', { text: `⏳ أطول وقفة: ${seconds(longest.gap)} (قبل الضغطة ${longest.i + 1})` }) : null);
-
-    // the form, as the buyer saw it
-    const boxes = {};
-    const form = h('div', { class: 'replay-form' }, ...TYPED_FIELDS.map(([key, label]) => {
-      boxes[key] = h('div', { class: 'replay-box', dir: key === 'p' ? 'ltr' : 'auto' });
-      return h('div', { class: 'replay-field' }, h('label', { text: label }), boxes[key]);
-    }));
-    const now = h('div', { class: 'replay-now' });
-    const playBtn = h('button', { type: 'button', class: 'btn primary small' });
-    const slider = h('input', { type: 'range', min: '-1', max: String(frames.length - 1), step: '1', value: '-1', 'aria-label': 'الوقت' });
-    const clockText = h('span');
-    let speed = 1;
-    const speeds = h('div', { class: 'replay-speed' }, ...[1, 2, 4].map((n) => h('button', {
-      type: 'button', class: n === 1 ? 'on' : '', text: `${n}×`,
-      onclick: (event) => { speed = n; speeds.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === event.currentTarget)); }
-    })));
-    const skip = h('input', { type: 'checkbox', checked: true });
-    const rows = frames.map((x, i) => h('div', {
-      class: `replay-row${x.kind === 'd' ? ' del' : ''}${x.kind === 'r' ? ' reopen' : ''}`,
-      onclick: () => { stop(); show(i); }
-    },
-      h('span', { class: 'num', text: String(i + 1) }),
-      h('span', { text: x.f ? TYPED_FIELDS.find(([key]) => key === x.f)[2] : '—' }),
-      h('bdi', { class: 'what', text: x.what }),
-      h('span', { class: 'num', text: seconds(x.t) }),
-      h('span', { class: `num gap${x.gap >= 2000 ? ' long' : ''}`, text: i ? `+${seconds(x.gap)}` : '' })));
-    const list = h('div', { class: 'replay-list' },
-      h('div', { class: 'replay-row head' }, h('span', { text: '#' }), h('span', { text: 'الخانة' }), h('span', { text: 'شنو دار' }),
-        h('span', { text: 'الوقت' }), h('span', { text: 'الفرق' })),
-      ...rows);
-
-    let index = -1; // the change on screen (-1: nothing typed yet)
-    function show(i) {
-      index = i;
-      const x = frames[i];
-      const vals = x ? x.values : { n: '', p: '', a: '' };
-      TYPED_FIELDS.forEach(([key, label]) => {
-        const box = boxes[key];
-        const text = vals[key];
-        const active = x && x.f === key;
-        box.classList.toggle('on', !!active);
-        if (!text && !active) { box.replaceChildren(h('span', { class: 'ph', text: label })); return; }
-        const caret = active ? Math.min(x.caret, text.length) : text.length;
-        box.replaceChildren(text.slice(0, caret), active ? h('i', { class: 'replay-caret' }) : '', text.slice(caret));
+      const [data, lib] = await Promise.all([
+        api(`/replay?session=${encodeURIComponent(v.session)}&product=${encodeURIComponent(v.slug)}`),
+        loadReplayer()
+      ]);
+      video = timeline(localUrls(data.pages || []));
+      if (video.events.length < 2) throw new Error('ما كاين حتى فيديو لهاد الزيارة.');
+      if (!holder.isConnected) return; // closed while loading
+      stage = h('div', { class: 'replay-stage' });
+      panel.replaceChildren(head, stage);
+      replayer = new lib.Replayer(video.events, {
+        root: stage,
+        skipInactive: true,
+        showWarning: false,
+        // the page moves only as the recording says (the phone's own scroll corrections are in it):
+        // no extra correction here when a part of the page finishes loading in the player
+        insertStyleRules: ['* { overflow-anchor: none !important; }'],
+        mouseTail: { duration: 900, lineCap: 'round', lineWidth: 6, strokeStyle: SWIPE }
       });
-      now.className = `replay-now${x && x.kind === 'd' ? ' del' : ''}`;
-      now.replaceChildren(...(x ? [h('bdi', { text: x.what }), i ? h('small', { text: `  (+${seconds(x.gap)})` }) : ''] : [h('small', { text: '▶️ ضغط على «تشغيل»' })]));
-      slider.value = String(i);
-      clockText.textContent = `${seconds(x ? x.t - frames[0].t : 0)} / ${seconds(frames[frames.length - 1].t - frames[0].t)}`;
-      rows.forEach((row, n) => row.classList.toggle('on', n === i));
-      if (rows[i]) {
-        const top = rows[i].offsetTop; // the list is the rows' offsetParent (position: relative)
-        if (top < list.scrollTop + 30 || top > list.scrollTop + list.clientHeight - 30) list.scrollTop = top - list.clientHeight / 2;
-      }
-      playBtn.replaceChildren(icon(playing ? 'pause' : 'play'), playing ? 'وقف' : (i >= frames.length - 1 ? 'عاود من الأول' : 'تشغيل'));
+      total = replayer.getMetaData().totalTime;
+      const meta = video.events.find((e) => e.type === 4);
+      size = meta ? { width: meta.data.width, height: meta.data.height } : null;
+      replayer.on('resize', (dimension) => { size = dimension; fit(); });
+    } catch (error) {
+      if (holder.isConnected) panel.replaceChildren(head, h('p', { class: 'empty', text: error.message || 'تعذر تشغيل الفيديو.' }));
+      return;
     }
-    function next() {
-      if (!playing) return;
-      if (index >= frames.length - 1) { playing = false; show(index); return; }
-      const gap = index < 0 ? 500 : frames[index + 1].gap;
-      let wait = gap / speed;
-      if (skip.checked && wait > 1500) {
-        wait = 1500; // a long pause is shortened, and said
-        now.replaceChildren(h('small', { text: `⏳ وقف ${seconds(gap)} بلا ما يكتب…` }));
+
+    function fit() {
+      if (!replayer || !size || !size.width || !size.height) return;
+      panel.classList.toggle('wide', size.width > size.height); // a computer's screen: a wider window
+      const room = Math.min(panel.clientWidth - 30, panel.classList.contains('wide') ? 1060 : 520);
+      const tall = Math.max(220, window.innerHeight - 250);
+      const scale = Math.min(room / size.width, tall / size.height, 1);
+      stage.style.width = `${Math.round(size.width * scale)}px`;
+      stage.style.height = `${Math.round(size.height * scale)}px`;
+      replayer.wrapper.style.transform = `scale(${scale})`;
+    }
+
+    const playBtn = h('button', { type: 'button', class: 'btn primary small' });
+    const timeText = h('span');
+    const slider = h('input', { type: 'range', min: '0', max: String(Math.max(1, total)), step: '100', value: '0', 'aria-label': 'الوقت' });
+    const skipping = h('div', { class: 'replay-skipping', hidden: true, text: '⏩ كيدوز الوقت اللي ما دار فيه والو…' });
+    let speed = 1;
+    const speeds = h('div', { class: 'replay-speed' }, ...[1, 2, 4, 8].map((n) => h('button', {
+      type: 'button', class: n === 1 ? 'on' : '', text: `${n}×`,
+      onclick: (event) => {
+        speed = n;
+        replayer.setConfig({ speed });
+        speeds.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === event.currentTarget));
       }
-      timer = setTimeout(() => { show(index + 1); next(); }, Math.max(25, wait));
+    })));
+    const skip = h('input', { type: 'checkbox', checked: true, onchange: () => replayer.setConfig({ skipInactive: skip.checked }) });
+    let dragging = false;
+    const now = () => Math.min(Math.max(0, replayer.getCurrentTime()), total);
+    function draw() {
+      if (!replayer) return;
+      const at = dragging ? Number(slider.value) : now();
+      if (!dragging) slider.value = String(at);
+      timeText.textContent = `${mmss(at)} / ${mmss(total)}`;
+      const ended = !playing && at >= total - 50;
+      playBtn.replaceChildren(icon(playing ? 'pause' : 'play'), playing ? 'وقف' : (ended ? 'عاود من الأول' : 'تشغيل'));
+    }
+    function play(from) {
+      playing = true;
+      replayer.play(from);
+      replayer.setConfig({ speed });
+      draw();
     }
     playBtn.addEventListener('click', () => {
-      if (playing) { stop(); show(index); return; }
-      if (index >= frames.length - 1) show(-1);
-      playing = true;
-      show(index);
-      next();
+      if (playing) { playing = false; replayer.pause(); skipping.hidden = true; draw(); return; }
+      play(now() >= total - 50 ? 0 : now()); // at the end: again from the start
     });
-    slider.addEventListener('input', () => { stop(); show(Number(slider.value)); });
+    slider.addEventListener('input', () => { dragging = true; draw(); });
+    slider.addEventListener('change', () => {
+      dragging = false;
+      const at = Number(slider.value);
+      if (playing) play(at); else { replayer.pause(at); draw(); }
+    });
+    replayer.on('finish', () => { playing = false; skipping.hidden = true; draw(); });
+    replayer.on('skip-start', () => { skipping.hidden = false; });
+    replayer.on('skip-end', () => { skipping.hidden = true; });
 
-    panel.replaceChildren(head, summary, form, now,
+    // a phone (a finger) or a computer (a mouse)
+    const finger = video.events.some((e) => e.type === 3 && e.data && (e.data.source === 6
+      || (e.data.source === 2 && ((e.data.type >= 7 && e.data.type <= 10) || e.data.pointerType === 2))));
+    panel.append(skipping,
       h('div', { class: 'replay-controls' }, playBtn, speeds,
-        h('label', { class: 'replay-skip' }, skip, 'قصّر الوقفات الطويلة')),
-      h('div', { class: 'replay-bar' }, slider, clockText),
-      h('p', { class: 'hint', text: '👇 كل ضغطة بوحدها (ضغط على وحدة باش تشوف الفورم فديك اللحظة):' }),
-      list);
-    playing = true; // it starts by itself, like a video
-    show(-1);
-    next();
+        h('label', { class: 'replay-skip' }, skip, 'دوز الوقت اللي ما دار فيه والو')),
+      h('div', { class: 'replay-bar' }, slider, timeText),
+      h('div', { class: 'replay-legend' },
+        h('span', {}, h('i', { class: 'tap' }), finger ? 'ضغطة' : 'كليك'),
+        h('span', {}, h('i', { class: 'swipe' }), finger ? 'سحب (الصبع كيتحرك)' : 'حركة الماوس'),
+        video.pages > 1 ? h('span', { text: `🔄 حل الصفحة ${video.pages} مرات` }) : null));
+    fit();
+    ticker = setInterval(draw, 200);
+    play(0); // it starts by itself, like a video
   }
 
   $('downloadCsvBtn').addEventListener('click', async () => {

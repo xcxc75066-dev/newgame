@@ -43,6 +43,14 @@ FINAL = frozenset({"DELIVERED", "RETURNED", "REFUNDED", "CANCELED", "CANCELED_TE
 # AMEEX status -> the order's own status in the CMS (others leave it as it is: a returned or
 # refused parcel is shown in red, and the owner decides whether the order is cancelled)
 NOT_PICKED_YET = frozenset({"DRAFT", "NEW_PARCEL", "WAITING_PICKUP"})
+# Label sizes AMEEX prints -> (their page format when the answer has none, page size for the printer)
+LABELS = {
+    "Label_100_100": ("100mm-Label", "100mm 100mm", 378),
+    "Label_70_100": ("70mm-Label", "70mm 100mm", 265),
+    "Label_A4": ("A4-Portrait-Label", "A4", 794),
+    "Label_A4_8": ("A4-Portrait-Label", "A4", 794),
+}
+DEFAULT_LABEL = "Label_100_100"
 
 
 class AmeexError(Exception):
@@ -66,7 +74,9 @@ class Ameex:
             pass
         except (OSError, ValueError):
             LOGGER.exception("Could not read %s", self.path)
-        settings = {key: str(saved.get(key) or "") for key in ("api_id", "api_key", "webhook_secret", "token")}
+        settings = {key: str(saved.get(key) or "") for key in ("api_id", "api_key", "webhook_secret", "token", "label")}
+        if settings["label"] not in LABELS:
+            settings["label"] = DEFAULT_LABEL
         if not settings["api_id"] and not settings["api_key"]:
             settings["api_id"] = os.getenv("AMANI_AMEEX_API_ID", "").strip()
             settings["api_key"] = os.getenv("AMANI_AMEEX_API_KEY", "").strip()
@@ -98,6 +108,7 @@ class Ameex:
             "api_id": self._settings["api_id"],
             "key_end": key[-4:] if key else "",
             "has_secret": bool(self._settings["webhook_secret"]),
+            "label": self._settings["label"],
             "webhook_url": f"{public_url.rstrip('/')}/api/ameex/webhook/{self._settings['token']}" if public_url else "",
         }
 
@@ -121,6 +132,15 @@ class Ameex:
             self._settings = settings
             self._cities = (0.0, [])
 
+    def set_label(self, label: Any) -> None:
+        """The label size printed from the CMS (kept: chosen once for the printer)."""
+        if label not in LABELS:
+            raise AmeexError("ختار قياس الملصق من اللائحة.")
+        with self._lock:
+            settings = dict(self._settings, label=label)
+            self._save(settings)
+            self._settings = settings
+
     def forget(self) -> None:
         """Disconnect AMEEX (the parcels already sent keep their tracking codes)."""
         with self._lock:
@@ -131,7 +151,8 @@ class Ameex:
 
     # ------------------------------------------------------------ the API
     def _call(self, method: str, path: str, form: dict[str, Any] | None = None,
-              api_id: str | None = None, api_key: str | None = None, any_type: bool = False) -> dict[str, Any]:
+              api_id: str | None = None, api_key: str | None = None, any_type: bool = False,
+              whole: bool = False) -> dict[str, Any]:
         api_id = self._settings["api_id"] if api_id is None else api_id
         api_key = self._settings["api_key"] if api_key is None else api_key
         if not api_id or not api_key:
@@ -155,6 +176,8 @@ class Ameex:
             raise AmeexError("AMEEX جاوب بشي حاجة ما مفهوماش. عاود من بعد.") from exc
         if not isinstance(data, dict) or data.get("login") != "success":
             raise AmeexError("AMEEX رفض API Id ولا المفتاح. تأكد منهم فـ ⚙️ ← 🚚 AMEEX.")
+        if whole:
+            return data  # the caller reads the whole answer (a label: its html is outside "api")
         api = data.get("api")
         if any_type and isinstance(api, dict):
             return api  # the caller reads the answer itself (a new parcel)
@@ -208,6 +231,23 @@ class Ameex:
             raise AmeexError("AMEEX ما رجعش رقم التتبع. شوف فـ AMEEX واش تزاد الكولي قبل ما تعاود.")
         reason = _reason(api)
         raise AmeexError(f"AMEEX رفض ({api.get('type') or '?'}): {reason}" if reason else "AMEEX رفض الطلب بلا ما يقول علاش.")
+
+    def label(self, code: str) -> dict[str, Any]:
+        """AMEEX's own label for a parcel: {html, format, page, width}, at the size chosen in the CMS."""
+        if not CODE_PATTERN.fullmatch(code):
+            raise AmeexError("رقم التتبع ماشي صحيح.")
+        size = self._settings["label"]
+        answer = self._call("POST", f"Delivery/Parcels/Print/ParcelCode/{urllib.parse.quote(code)}"
+                                    f"?LabelType={size}", whole=True)
+        found = _with_html(answer)
+        if not found:
+            LOGGER.warning("AMEEX label %s: %s", code, json.dumps(answer, ensure_ascii=False)[:1500])
+            reason = _reason(answer.get("api") or answer.get("data") or {}) or str(answer.get("msg") or "")
+            raise AmeexError(f"AMEEX ما عطاتش الملصق: {reason}" if reason else "AMEEX ما عطاتش الملصق. عاود من بعد.")
+        default_format, page, width = LABELS[size]
+        pages = found.get("multi_data") if found.get("is_multi") and isinstance(found.get("multi_data"), list) else [found]
+        html = "".join(str(p.get("html") or "") for p in pages if isinstance(p, dict))
+        return {"html": html, "format": str(found.get("format") or default_format), "page": page, "width": width}
 
     def statuses(self, codes: list[str]) -> dict[str, dict[str, str]]:
         """{code: {statut, name, color}} for up to 100 codes at a time."""
@@ -264,6 +304,21 @@ def _parcel_code(answer: Any, depth: int = 0) -> str:
             if found:
                 return found
     return ""
+
+
+def _with_html(answer: Any, depth: int = 0) -> dict[str, Any] | None:
+    """The part of AMEEX's answer that carries the label's html (it can sit in data, api or data.api)."""
+    if depth > 4 or not isinstance(answer, dict):
+        return None
+    if isinstance(answer.get("html"), str) and answer["html"].strip():
+        return answer
+    if answer.get("is_multi") and isinstance(answer.get("multi_data"), list):
+        return answer
+    for key in ("data", "api", "print", "label"):
+        found = _with_html(answer.get(key), depth + 1)
+        if found:
+            return found
+    return None
 
 
 def _reason(answer: Any) -> str:

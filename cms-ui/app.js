@@ -53,6 +53,7 @@
     box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
     tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    printer: '<path d="M7 9V3h10v6M7 17H4v-7h16v7h-3"/><path d="M7 14h10v7H7z"/>',
     truck: '<path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',
     dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
     bag: '<path d="M6 8h12l-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
@@ -1821,6 +1822,7 @@
       return h('div', { class: 'ameex-line' }, icon('truck'),
         h('b', { class: 'ameex-code', text: parcel.code }), pill,
         parcel.city ? h('small', { text: parcel.city }) : null,
+        h('button', { type: 'button', class: 'btn primary small ameex-print', icon: 'printer', onclick: (event) => printAmeexLabel(order, event.currentTarget) }, 'طبع'),
         h('button', { type: 'button', class: 'icon-btn small', 'aria-label': 'نسخ رقم التتبع', title: 'نسخ رقم التتبع', icon: 'copy',
           onclick: async () => {
             try { await navigator.clipboard.writeText(parcel.code); toast('تنسخ رقم التتبع ✓', 'success'); }
@@ -1830,6 +1832,20 @@
     if (!ameexInfo || !ameexInfo.configured || !['pending', 'confirmed', 'processing'].includes(order.status)) return null;
     return h('button', { type: 'button', class: 'btn secondary block ameex-send', icon: 'truck', onclick: () => openAmeexSend(order) },
       ameexInfo.mode === 'test' ? 'صيفط لـ AMEEX (تجربة)' : 'صيفط لـ AMEEX');
+  }
+
+  // 🖨️ AMEEX's own label, opened in a new tab that prints by itself
+  async function printAmeexLabel(order, button) {
+    const tab = window.open('', '_blank'); // opened now (on the tap), or the phone blocks it
+    if (tab) { tab.opener = null; tab.document.title = 'الملصق…'; tab.document.body.textContent = 'كنجيبو الملصق من AMEEX…'; }
+    button.disabled = true;
+    try {
+      const data = await api(`/orders/${order.order_id}/ameex/label`, { method: 'POST', body: {} });
+      if (tab) tab.location.href = data.url; else window.location.href = data.url;
+    } catch (error) {
+      if (tab) tab.close();
+      toast(error.message, 'error');
+    } finally { button.disabled = false; }
   }
 
   // the city written by the buyer (often in Arabic) → AMEEX's list
@@ -1957,6 +1973,17 @@
         field('المفتاح (API key)', apiKey, 'كيتحفظ فالسيرفر بوحدو، وما كيبانش مرة أخرى.'),
         field('Webhook secret', secret, 'اختياري: إلا درتيه فـ AMEEX، حطو هنا باش نتأكدو أن الحالات جاية من AMEEX.'),
         save)];
+    if (info.configured) {
+      const sizes = [['Label_100_100', '10 × 10 سم (رولو ديال الملصقات)'], ['Label_70_100', '7 × 10 سم'], ['Label_A4', 'ورقة A4 (ملصق واحد)'], ['Label_A4_8', 'ورقة A4 فيها 8 ملصقات']];
+      const size = h('select', {}, ...sizes.map(([value, text]) => h('option', { value, text })));
+      size.value = info.label || 'Label_100_100';
+      size.addEventListener('change', async () => {
+        try { await api('/ameex/label', { method: 'PUT', body: { label: size.value } }); ameexInfo.label = size.value; toast('تحفظ القياس ✓', 'success'); }
+        catch (error) { toast(error.message, 'error'); }
+      });
+      parts.push(h('fieldset', { class: 'card' },
+        field('🖨️ قياس الملصق', size, 'ختارو مرة وحدة على حساب الطابعة. من بعد، زر «طبع» فكل طلب كيطبع بهاد القياس.')));
+    }
     if (info.webhook_url) {
       parts.push(h('fieldset', { class: 'card' },
         h('b', { text: 'رابط الـ Webhook' }),

@@ -559,7 +559,7 @@ input[type=date] { color-scheme: inherit; }
 .ameex-code { font-family: ui-monospace, monospace; direction: ltr; letter-spacing: .3px; }
 .ameex-status { padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; color: var(--st, var(--muted)); border: 1.5px solid var(--st, var(--line-strong)); background: var(--surface); }
 .ameex-line small { color: var(--muted); }
-.ameex-line .icon-btn { margin-inline-start: auto; }
+.ameex-line .ameex-print { margin-inline-start: auto; }
 .ameex-send svg.icon { width: 18px; height: 18px; }
 .ameex-panel .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .ameex-panel .field > span { color: var(--muted); font-weight: 600; }

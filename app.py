@@ -1674,14 +1674,36 @@ html, body {{ margin: 0; padding: 0; background: #fff; }}
 <script nonce="{nonce}">
 (function () {{
   function answer(message) {{ window.parent.postMessage(Object.assign({{ amaniLabel: true }}, message), '*'); }}
+  function trim(canvas) {{  // cut the white around the label (AMEEX's own outer margins)
+    var c = canvas.getContext('2d'), width = canvas.width, height = canvas.height;
+    var pixels = c.getImageData(0, 0, width, height).data, top = height, left = width, right = -1, bottom = -1;
+    for (var y = 0; y < height; y++) {{
+      for (var x = 0; x < width; x++) {{
+        var i = (y * width + x) * 4;
+        if (pixels[i] < 235 || pixels[i + 1] < 235 || pixels[i + 2] < 235) {{
+          if (y < top) top = y; if (y > bottom) bottom = y; if (x < left) left = x; if (x > right) right = x;
+        }}
+      }}
+    }}
+    if (right < 0) return canvas;
+    var out = document.createElement('canvas');
+    out.width = right - left + 1; out.height = bottom - top + 1;
+    var o = out.getContext('2d'); o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height);
+    o.drawImage(canvas, left, top, out.width, out.height, 0, 0, out.width, out.height);
+    return out;
+  }}
   function draw() {{
     var box = document.getElementById('html-to-pdf');
-    html2canvas(box, {{ scale: 4, backgroundColor: '#ffffff', logging: false, useCORS: false }}).then(function (canvas) {{
-      var W = {paper_w}, H = {paper_h}, ratio = canvas.height / canvas.width;
-      var w = W, h = W * ratio;
-      if (h > H) {{ h = H; w = H / ratio; }}
+    html2canvas(box, {{ scale: 4, backgroundColor: '#ffffff', logging: false, useCORS: false }}).then(function (full) {{
+      var canvas = trim(full);
+      // the label fills the paper, 2 mm from each edge; a little stretch (8% at most) fills it all the way
+      var W = {paper_w}, H = {paper_h}, M = 2, room_w = W - 2 * M, room_h = H - 2 * M;
+      var ratio = canvas.height / canvas.width, w = room_w, h = room_w * ratio;
+      if (h > room_h) {{ h = room_h; w = room_h / ratio; }}
+      if (room_h / h <= 1.08) h = room_h;
+      if (room_w / w <= 1.08) w = room_w;
       var pdf = new window.jspdf.jsPDF({{ unit: 'mm', format: [W, H], orientation: H >= W ? 'portrait' : 'landscape', compress: true }});
-      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', (W - w) / 2, 0, w, h);
+      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', (W - w) / 2, (H - h) / 2, w, h);
       var buffer = pdf.output('arraybuffer');
       answer({{ ok: true, name: 'AMEEX-{esc(code)}.pdf', buffer: buffer }});
     }}).catch(function (error) {{ answer({{ ok: false, message: String(error && error.message || error) }}); }});

@@ -1902,7 +1902,7 @@
       const variants = (item.variants || []).map((v) => v.option).filter(Boolean).join(' ');
       return `${item.quantity}× ${item.title}${variants ? ` ${variants}` : ''}`;
     }).join(' + ');
-    const receiver = h('input', { type: 'text', value: order.customer.name, maxlength: '120' });
+    const receiver = h('input', { type: 'text', value: order.customer.name, maxlength: '120', dir: 'auto' });
     const phone = h('input', { type: 'tel', value: order.customer.phone, maxlength: '30', dir: 'ltr' });
     const search = h('input', { type: 'search', placeholder: 'قلب على المدينة…', value: guess ? guess.name : '' });
     const city = h('select', { 'aria-label': 'المدينة' });
@@ -1923,7 +1923,7 @@
     const product = h('input', { type: 'text', value: products.slice(0, 300), maxlength: '300', dir: 'auto' });
     // ✨ Gemini tidies the city, the address and the product line; a field the owner already changed is kept
     const touched = new Set();
-    [search, address, product].forEach((input) => input.addEventListener('input', () => touched.add(input)));
+    [receiver, search, address, product].forEach((input) => input.addEventListener('input', () => touched.add(input)));
     const lines = { ar: '', fr: '' };
     const langButton = (lang, text) => h('button', { type: 'button', class: 'chip small', 'data-lang': lang, onclick: () => {
       if (lines[lang]) { product.value = lines[lang]; touched.delete(product); }
@@ -1938,6 +1938,7 @@
       if (lines.ar && !touched.has(product)) product.value = lines.ar;
       if (lines.ar || lines.fr) { langs.hidden = false; langs.querySelector('[data-lang="ar"]').classList.add('active'); }
       if (ai.address && !touched.has(address)) address.value = ai.address;
+      if (ai.name && !touched.has(receiver)) receiver.value = ai.name;
       const wanted = plain(ai.city);
       const found = wanted && (ameexCities.find((c) => plain(c.name) === wanted)
         || ameexCities.find((c) => plain(c.name).startsWith(wanted) || wanted.startsWith(plain(c.name))));
@@ -1945,7 +1946,7 @@
         search.value = found.name; fill(); city.value = String(found.id);
         cityLabel.textContent = `المدينة (✨ Gemini: ${found.name})`;
       }
-      aiNote.textContent = '✨ صلحهم Gemini. شوفهم قبل ما تصيفط.';
+      aiNote.textContent = '✨ صلحهم Gemini (السمية، المدينة، العنوان، المنتوج). شوفهم قبل ما تصيفط.';
     }).catch(() => { aiNote.remove(); });
     const comment = h('input', { type: 'text', value: '', maxlength: '300', placeholder: 'مثلاً: عيط قبل ما تجي' });
     const send = h('button', { type: 'button', class: 'btn primary block', icon: 'truck' }, 'صيفط دابا');

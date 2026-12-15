@@ -222,10 +222,13 @@ class Ameex:
     def add_parcel(self, *, receiver: str, phone: str, city: int, cod: str, address: str,
                    product: str, comment: str, order_num: str) -> str:
         """Creates the parcel; returns its tracking code."""
+        # AMEEX prints ' " & < > as HTML codes on the label (d&#039;hiver): send look-alike letters instead
+        receiver, address, product, comment = (_label_text(t) for t in (receiver, address, product, comment))
         api = self._call("POST", "Delivery/Parcels/Action/Type/Add", {
             # "business" is the sender: AMEEX refuses with «Veuillez choisir l'expéditeur» without it.
             # The API Id shown on a business's API tab is that business's id.
-            "type": "SIMPLE", "business": self._settings["api_id"], "receiver": receiver, "phone": phone, "city": city, "cod": cod,
+            # "open": the customer may open the parcel before paying (fewer refused parcels)
+            "type": "SIMPLE", "business": self._settings["api_id"], "open": "YES", "receiver": receiver, "phone": phone, "city": city, "cod": cod,
             "address": address, "product": product, "comment": comment, "order_num": order_num,
         }, any_type=True)
         code = _parcel_code(api)
@@ -367,6 +370,11 @@ def _parcel_code(answer: Any, depth: int = 0) -> str:
             if found:
                 return found
     return ""
+
+
+def _label_text(text: str) -> str:
+    return (str(text or "").replace("'", "’").replace('"', "”").replace("&", "+")
+            .replace("<", "‹").replace(">", "›"))
 
 
 def _needs_note(answer: Any) -> bool:

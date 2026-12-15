@@ -603,7 +603,7 @@ class OrderStore:
             columns = {row[1] for row in connection.execute("PRAGMA table_info(orders)")}
             # 🚚 AMEEX: the parcel's tracking code, its last status and city (ameex.py)
             for column in ("visitor_id", "session_id", "ameex_code", "ameex_status", "ameex_status_name",
-                           "ameex_color", "ameex_city", "ameex_at"):
+                           "ameex_color", "ameex_city", "ameex_at", "ameex_draft"):
                 if column not in columns:
                     connection.execute(f"ALTER TABLE orders ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             connection.execute("CREATE INDEX IF NOT EXISTS idx_orders_ameex_code ON orders(ameex_code)")
@@ -648,7 +648,22 @@ class OrderStore:
                 "code": row["ameex_code"], "status": row["ameex_status"], "name": row["ameex_status_name"],
                 "color": row["ameex_color"], "city": row["ameex_city"], "at": row["ameex_at"],
             } if row["ameex_code"] else None,
+            "ameex_draft": OrderStore._draft(row["ameex_draft"]),
         }
+
+    @staticmethod
+    def _draft(raw: str) -> dict[str, str] | None:
+        """✨ Gemini's ready parcel fields (name in Latin letters, city, address, product line), or None."""
+        try:
+            data = json.loads(raw) if raw else None
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def set_ameex_draft(self, order_id: str, draft: dict[str, str]) -> None:
+        with self._connect() as connection:
+            connection.execute("UPDATE orders SET ameex_draft = ? WHERE order_id = ?",
+                               (json.dumps(draft, ensure_ascii=False), order_id))
 
     def delete_all_orders(self) -> int:
         """🗑 Start from zero: every order (and its products) is removed. The stock is not changed."""
@@ -1560,12 +1575,8 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                 order = store.get_order(match.group(1))
                 if order is None:
                     raise CmsError(404, "الطلب غير موجود.")
-                products = "\n".join(
-                    f"{item.get('quantity', 1)}× {item.get('title', '')} "
-                    + " ".join(str(v.get("option") or "") for v in (item.get("variants") or []) if isinstance(v, dict))
-                    for item in order["items"])
-                self._send_cms(HTTPStatus.OK, {"ok": True, **self.server.ai.parcel_fields(
-                    str(order["customer"]["address"] or ""), products)})
+                draft = order.get("ameex_draft") or self.server.prepare_parcel(order)
+                self._send_cms(HTTPStatus.OK, {"ok": True, **draft})
                 return
             match = re.fullmatch(r"/api/cms/orders/([a-fA-F0-9-]{20,})/ameex/label", path)
             if match and method == "POST":
@@ -2050,6 +2061,7 @@ window.addEventListener('load', function () {{ amaniFit(); setTimeout(function (
             )
             
             notify_order_in_background(order)
+            self.server.prepare_parcel_in_background(order)  # ✨ ready for AMEEX before the owner opens it
 
             self._send_json(
                 {
@@ -2103,6 +2115,28 @@ window.addEventListener('load', function () {{ amaniFit(); setTimeout(function (
 
 
 class AmaniHTTPServer(ThreadingHTTPServer):
+    def prepare_parcel(self, order: dict[str, Any]) -> dict[str, str]:
+        """✨ Gemini prepares the AMEEX fields of an order once; they are kept on the order."""
+        products = "\n".join(
+            f"{item.get('quantity', 1)}× {item.get('title', '')} "
+            + " ".join(str(v.get("option") or "") for v in (item.get("variants") or []) if isinstance(v, dict))
+            for item in order["items"])
+        draft = self.ai.parcel_fields(str(order["customer"]["name"] or ""), str(order["customer"]["address"] or ""), products)
+        self.store.set_ameex_draft(order["order_id"], draft)
+        return draft
+
+    def prepare_parcel_in_background(self, order: dict[str, Any]) -> None:
+        if not self.ai.configured():
+            return
+
+        def run() -> None:
+            try:
+                self.prepare_parcel(order)
+            except Exception:  # noqa: BLE001 - only a help: the CMS asks again when the order is opened
+                LOGGER.warning("could not prepare the AMEEX parcel of %s", order.get("order_number"), exc_info=True)
+
+        threading.Thread(target=run, name="parcel-draft", daemon=True).start()
+
     def keep_ameex_label(self, code: str, label: dict[str, Any]) -> str:
         """Keeps a label 5 minutes behind a one-off secret address (the new tab cannot send our header)."""
         ticket = secrets.token_urlsafe(32)

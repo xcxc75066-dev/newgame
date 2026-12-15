@@ -1643,7 +1643,10 @@ html, body {{ margin: 0; padding: 0; background: #fff; }}
 .amani-bar button {{ font: 600 18px system-ui, sans-serif; padding: 12px 18px; border: 0; border-radius: 12px; background: #5fd4a0; color: #0f2a22; }}
 @media print {{
   .amani-bar {{ display: none !important; }}
-  #amaniSheet {{ max-height: 100vh; }}
+  /* always ONE page: the label shrinks to the paper's height too (some phones add their own margins) */
+  html, body {{ height: 100%; overflow: hidden; }}
+  #amaniSheet {{ max-height: 97vh; max-height: 97%; }}
+  .pagebreak, #amaniSheet * {{ page-break-before: auto !important; page-break-after: auto !important; break-before: auto !important; break-after: auto !important; }}
 }}
 </style></head>
 <body><div class="amani-bar"><button id="amaniPrint" type="button">🖨️ طبع</button></div>

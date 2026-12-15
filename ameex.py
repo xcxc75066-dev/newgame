@@ -46,7 +46,9 @@ NOT_PICKED_YET = frozenset({"DRAFT", "NEW_PARCEL", "WAITING_PICKUP"})
 # Label sizes chosen in the CMS -> (AMEEX's LabelType, its format when the answer has none,
 # the paper for the printer, the label's width in AMEEX's own pixels)
 LABELS = {
-    "Label_100_150": ("Label_100_100", "100mm-Label", "101.6mm 152.4mm", 378),  # 10×15 roll (4×6 inch)
+    # 10×15 roll (4×6 inch): AMEEX's tall 7×10 label, drawn the whole width of the roll (≈ 10×14.5 cm),
+    # not the square 10×10 one (that leaves a third of the roll empty)
+    "Label_100_150": ("Label_70_100", "70mm-Label", "101.6mm 152.4mm", 265),
     "Label_100_100": ("Label_100_100", "100mm-Label", "100mm 100mm", 378),
     "Label_70_100": ("Label_70_100", "70mm-Label", "70mm 100mm", 265),
     "Label_A4": ("Label_A4", "A4-Portrait-Label", "A4", 794),

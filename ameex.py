@@ -225,7 +225,8 @@ class Ameex:
         api = self._call("POST", "Delivery/Parcels/Action/Type/Add", {
             # "business" is the sender: AMEEX refuses with «Veuillez choisir l'expéditeur» without it.
             # The API Id shown on a business's API tab is that business's id.
-            "type": "SIMPLE", "business": self._settings["api_id"], "receiver": receiver, "phone": phone, "city": city, "cod": cod,
+            # "open": the customer may open the parcel before paying (fewer refused parcels)
+            "type": "SIMPLE", "business": self._settings["api_id"], "open": "YES", "receiver": receiver, "phone": phone, "city": city, "cod": cod,
             "address": address, "product": product, "comment": comment, "order_num": order_num,
         }, any_type=True)
         code = _parcel_code(api)

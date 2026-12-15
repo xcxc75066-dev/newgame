@@ -67,6 +67,7 @@ from ameex import Ameex, AmeexError, clean_status as ameex_clean_status, order_s
 from ameex import FINAL as AMEEX_FINAL
 from ameex import inline_label as ameex_inline_label  # noqa: E402
 from ai_writer import AiWriter  # noqa: E402
+from order_pdf import confirmed_orders_pdf  # noqa: E402
 from translator import LANGUAGES as SHOP_LANGUAGES, Translator  # noqa: E402
 
 CMS_PATH = "/mycmseditor"
@@ -1512,6 +1513,30 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     "ok": True, "lists": lists, "version": version, "categories": cms.content.categories(),
                 })
                 return
+            if path == "/api/cms/orders/export" and method == "GET":
+                self._send_cms(HTTPStatus.OK, {"ok": True, **self.server.export_status()})
+                return
+            if path == "/api/cms/orders/export" and method == "POST":
+                self._read_json()
+                self._send_cms(HTTPStatus.OK, {"ok": True, **self.server.start_export()})
+                return
+            if path == "/api/cms/orders/export/file" and method == "GET":
+                status = self.server.export_status()
+                try:
+                    data = self.server.export_file.read_bytes() if status.get("state") == "ready" else b""
+                except OSError:
+                    data = b""
+                if not data:
+                    raise CmsError(404, "الملف ما كاينش. ضغط «تصدير الكل» مرة أخرى.")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Disposition", f'attachment; filename="{status.get("name", "Amani-commandes.pdf")}"')
+                for key, value in CMS_SECURITY_HEADERS.items():
+                    self.send_header(key, value)
+                self.end_headers()
+                self._write_body(data)
+                return
             if path == "/api/cms/orders" and method == "GET":
                 status = (query.get("status") or [""])[0] or None
                 if status is not None and status not in ALLOWED_STATUSES:
@@ -2221,6 +2246,57 @@ class AmaniHTTPServer(ThreadingHTTPServer):
                                              for name in ("html2canvas-1.4.1.min.js", "jspdf-2.5.2.umd.min.js"))
         return self._pdf_libraries
 
+    # ------------------------------------------------------- 📄 confirmed orders → one PDF
+    @property
+    def export_file(self) -> Path:
+        return self.config.db_path.parent / "exports" / "confirmed-orders.pdf"
+
+    def export_status(self) -> dict[str, Any]:
+        with self._export_lock:
+            if self._export.get("state") in {"working", "failed"}:
+                return dict(self._export)
+        meta = self.export_file.with_suffix(".json")
+        try:
+            kept = json.loads(meta.read_text(encoding="utf-8")) if self.export_file.exists() else None
+        except (OSError, ValueError):
+            kept = None
+        return {"state": "ready", **kept} if isinstance(kept, dict) else {"state": "none"}
+
+    def start_export(self) -> dict[str, Any]:
+        """Starts making the PDF (it goes on even when the CMS is closed); the CMS asks how it goes."""
+        with self._export_lock:
+            if self._export.get("state") == "working":
+                return dict(self._export)
+            self._export = {"state": "working", "started_at": utc_now()}
+        threading.Thread(target=self._make_export, name="orders-pdf", daemon=True).start()
+        return {"state": "working"}
+
+    def _make_export(self) -> None:
+        try:
+            orders: list[dict[str, Any]] = []
+            while True:
+                page = self.store.list_orders(status="confirmed", limit=200, offset=len(orders))
+                orders.extend(page)
+                if len(page) < 200:
+                    break
+            orders.sort(key=lambda order: order["created_at"])
+            made_at = shop_now()
+            data = confirmed_orders_pdf(orders, made_at)
+            folder = self.export_file.parent
+            folder.mkdir(parents=True, exist_ok=True)
+            part = self.export_file.with_suffix(".part")
+            part.write_bytes(data)
+            part.replace(self.export_file)
+            meta = {"count": len(orders), "made_at": made_at.isoformat(timespec="seconds"),
+                    "name": f"Amani-commandes-{made_at:%Y-%m-%d-%H%M}.pdf", "size": len(data)}
+            self.export_file.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+            with self._export_lock:
+                self._export = {}
+        except Exception:  # noqa: BLE001  (the CMS shows it and the owner can try again)
+            LOGGER.exception("The confirmed orders' PDF could not be made.")
+            with self._export_lock:
+                self._export = {"state": "failed"}
+
     def keep_ameex_label(self, code: str, label: dict[str, Any]) -> str:
         """Keeps a label 5 minutes behind a one-off secret address (the new tab cannot send our header)."""
         ticket = secrets.token_urlsafe(32)
@@ -2286,6 +2362,8 @@ class AmaniHTTPServer(ThreadingHTTPServer):
         self._labels: dict[str, tuple[float, str, dict[str, Any]]] = {}  # 🖨️ AMEEX labels waiting to open
         self._labels_lock = threading.Lock()
         self.ameex = Ameex(config.db_path.parent)  # 🚚 AMEEX delivery (keys in data/ameex.json)
+        self._export: dict[str, Any] = {}  # 📄 the confirmed orders' PDF, made in the background
+        self._export_lock = threading.Lock()
         super().__init__((config.host, config.port), AmaniRequestHandler)
 
 

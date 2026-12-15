@@ -1673,6 +1673,7 @@
     renderStages();
     if (reset) $('orderList').replaceChildren(h('div', { class: 'spinner' }));
     if (reset) loadAmeexSummary();
+    if (reset) loadOrdersExport();
     try {
       const data = await api(`/orders?${params}`);
       state.orders.items.push(...data.orders);
@@ -1682,10 +1683,72 @@
       $('moreOrders').hidden = data.orders.length < pageSize;
       renderStages();
       renderOrders();
+      renderOrdersExport();
     } catch (error) {
       $('orderList').replaceChildren();
       toast(error.message, 'error');
     }
+  }
+
+  // 📄 «تصدير الكل»: the confirmed orders in one PDF. The server makes it (it goes on even when the CMS is
+  // closed); when it is ready, a download button shows here.
+  let ordersExport = { state: 'none' };
+  let exportTimer = null;
+  async function loadOrdersExport(again) {
+    clearTimeout(exportTimer);
+    const before = ordersExport.state;
+    try { ordersExport = await api('/orders/export'); } catch (_) { /* shown again on the next look */ }
+    if (ordersExport.state === 'working') exportTimer = setTimeout(() => loadOrdersExport(true), 2500);
+    if (again && before === 'working' && ordersExport.state === 'ready') toast('ملف الـ PDF واجد ✓ ضغط «تنزيل»', 'success');
+    if (again && before === 'working' && ordersExport.state === 'failed') toast('ما قدرناش نصاوبو الملف. عاود.', 'error');
+    renderOrdersExport();
+  }
+
+  function renderOrdersExport() {
+    const box = $('ordersExport');
+    box.hidden = state.orders.status !== 'confirmed';
+    if (box.hidden) return;
+    const count = (state.orders.counts || {}).confirmed || 0;
+    const working = ordersExport.state === 'working';
+    const start = h('button', {
+      type: 'button', class: `btn ${ordersExport.state === 'ready' ? 'secondary' : 'primary'} small`, icon: 'printer',
+      disabled: working || !count,
+      onclick: async () => {
+        try { ordersExport = await api('/orders/export', { method: 'POST', body: {} }); }
+        catch (error) { toast(error.message, 'error'); return; }
+        toast('بدينا نصاوبو الملف. تقدر تخرج، غادي يكمل بوحدو.');
+        loadOrdersExport(true);
+      }
+    }, working ? 'كيتصاوب الملف…' : ordersExport.state === 'ready' ? 'عاود التصدير' : `تصدير الكل PDF (${count})`);
+    const parts = [start];
+    if (working) parts.push(h('small', { class: 'hint', text: 'تقدر تخرج من الموقع، الملف كيتصاوب بوحدو.' }));
+    if (ordersExport.state === 'ready') {
+      parts.unshift(h('button', { type: 'button', class: 'btn primary small', icon: 'download', onclick: downloadOrdersExport },
+        `تنزيل PDF · ${ordersExport.count} طلب`));
+      parts.push(h('small', { class: 'hint', text: `تصاوب ${ago(ordersExport.made_at)}` }));
+    }
+    box.replaceChildren(...parts);
+  }
+
+  async function downloadOrdersExport(event) {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const response = await fetch(`${API}/orders/export/file`, { headers: { 'X-Amani-CMS': '1' }, credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) {
+        let message = 'ما قدرناش ننزلو الملف. عاود.';
+        try { message = (await response.json()).message || message; } catch (_) { /* not JSON */ }
+        throw new Error(message);
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = h('a', { href: url, download: ordersExport.name || 'Amani-commandes.pdf' });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast('تنزل الملف فـ Downloads ✓', 'success');
+    } catch (error) { toast(error.message, 'error'); }
+    finally { button.disabled = false; }
   }
 
   function whatsappNumber(phone) {
@@ -1739,6 +1802,7 @@
       }
       renderStages();
       renderOrders();
+      renderOrdersExport();
       toast(`الحالة: ${STATUSES[order.status]}`, 'success');
     } catch (error) {
       toast(error.message, 'error');

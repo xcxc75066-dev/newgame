@@ -1918,9 +1918,35 @@
     };
     search.addEventListener('input', fill);
     fill();
-    const address = h('textarea', { rows: '2', maxlength: '400', value: order.customer.address });
+    const address = h('textarea', { rows: '2', maxlength: '400', value: order.customer.address, dir: 'auto' });
     const cod = h('input', { type: 'number', min: '0', step: '0.01', value: String(Number(order.total)), dir: 'ltr' });
-    const product = h('input', { type: 'text', value: products.slice(0, 300), maxlength: '300' });
+    const product = h('input', { type: 'text', value: products.slice(0, 300), maxlength: '300', dir: 'auto' });
+    // ✨ Gemini tidies the city, the address and the product line; a field the owner already changed is kept
+    const touched = new Set();
+    [search, address, product].forEach((input) => input.addEventListener('input', () => touched.add(input)));
+    const lines = { ar: '', fr: '' };
+    const langButton = (lang, text) => h('button', { type: 'button', class: 'chip small', 'data-lang': lang, onclick: () => {
+      if (lines[lang]) { product.value = lines[lang]; touched.delete(product); }
+      langs.querySelectorAll('.chip').forEach((chip) => chip.classList.toggle('active', chip.dataset.lang === lang));
+    } }, text);
+    const langs = h('div', { class: 'ameex-langs', hidden: true }, langButton('ar', 'عربية'), langButton('fr', 'Français'));
+    const aiNote = h('small', { class: 'hint', text: '✨ Gemini كيصلح المدينة والعنوان والمنتوج…' });
+    const cityLabel = h('span', { text: guess ? `المدينة (لقيناها فالعنوان: ${guess.name})` : 'المدينة (ما لقيناهاش فالعنوان، قلب عليها)' });
+    api(`/orders/${order.order_id}/ameex/suggest`, { method: 'POST', body: {} }).then((ai) => {
+      if (!holder.isConnected) return;
+      lines.ar = ai.product_ar; lines.fr = ai.product_fr;
+      if (lines.ar && !touched.has(product)) product.value = lines.ar;
+      if (lines.ar || lines.fr) { langs.hidden = false; langs.querySelector('[data-lang="ar"]').classList.add('active'); }
+      if (ai.address && !touched.has(address)) address.value = ai.address;
+      const wanted = plain(ai.city);
+      const found = wanted && (ameexCities.find((c) => plain(c.name) === wanted)
+        || ameexCities.find((c) => plain(c.name).startsWith(wanted) || wanted.startsWith(plain(c.name))));
+      if (found && !touched.has(search)) {
+        search.value = found.name; fill(); city.value = String(found.id);
+        cityLabel.textContent = `المدينة (✨ Gemini: ${found.name})`;
+      }
+      aiNote.textContent = '✨ صلحهم Gemini. شوفهم قبل ما تصيفط.';
+    }).catch(() => { aiNote.remove(); });
     const comment = h('input', { type: 'text', value: '', maxlength: '300', placeholder: 'مثلاً: عيط قبل ما تجي' });
     const send = h('button', { type: 'button', class: 'btn primary block', icon: 'truck' }, 'صيفط دابا');
     send.addEventListener('click', async () => {
@@ -1946,8 +1972,11 @@
           h('small', { text: `${order.order_number}${ameexInfo && ameexInfo.mode === 'test' ? ' · تجربة (ما كيتصيفط والو بصح)' : ''}` })),
         h('button', { type: 'button', class: 'icon-btn small', 'aria-label': 'سد', icon: 'close', onclick: close })),
       field('السمية', receiver), field('التيليفون', phone),
-      h('div', { class: 'field' }, h('span', { text: guess ? `المدينة (لقيناها فالعنوان: ${guess.name})` : 'المدينة (ما لقيناهاش فالعنوان، قلب عليها)' }), search, city),
-      field('العنوان', address), field('المبلغ اللي يخلص الزبون (DH)', cod), field('المنتوج', product), field('ملاحظة للموزع', comment),
+      aiNote,
+      h('div', { class: 'field' }, cityLabel, search, city),
+      field('العنوان', address), field('المبلغ اللي يخلص الزبون (DH)', cod),
+      h('div', { class: 'field' }, h('span', { text: 'المنتوج (اللي كيتكتب فالملصق)' }), langs, product),
+      field('ملاحظة للموزع', comment),
       send);
   }
 

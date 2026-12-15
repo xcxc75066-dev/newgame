@@ -569,3 +569,5 @@ input[type=date] { color-scheme: inherit; }
 #tab-ameex .card { display: flex; flex-direction: column; gap: 12px; }
 .ameex-test { display: grid; gap: 6px; padding: 8px 10px; border-radius: 12px; background: var(--inset); }
 .ameex-test small { color: var(--muted); direction: rtl; }
+.ameex-langs { display: flex; gap: 6px; margin-bottom: 6px; }
+.ameex-langs[hidden] { display: none; }

@@ -1512,7 +1512,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     "ok": True, "orders": orders, "counts": self.server.store.status_counts(),
                 })
                 return
-            if path.startswith("/api/cms/ameex") or re.fullmatch(r"/api/cms/orders/[a-fA-F0-9-]{20,}/ameex(/label)?", path):
+            if path.startswith("/api/cms/ameex") or re.fullmatch(r"/api/cms/orders/[a-fA-F0-9-]{20,}/ameex(/label|/suggest)?", path):
                 self._handle_cms_ameex(method, path)
                 return
             match = re.fullmatch(r"/api/cms/orders/([a-fA-F0-9-]{20,})", path)
@@ -1553,6 +1553,19 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/cms/ameex/label" and method == "PUT":
                 ameex.set_label(self._read_json().get("label"))
                 self._send_cms(HTTPStatus.OK, {"ok": True, **ameex.summary(public_url)})
+                return
+            match = re.fullmatch(r"/api/cms/orders/([a-fA-F0-9-]{20,})/ameex/suggest", path)
+            if match and method == "POST":  # ✨ Gemini tidies the city, the address and the product line
+                self._read_json()
+                order = store.get_order(match.group(1))
+                if order is None:
+                    raise CmsError(404, "الطلب غير موجود.")
+                products = "\n".join(
+                    f"{item.get('quantity', 1)}× {item.get('title', '')} "
+                    + " ".join(str(v.get("option") or "") for v in (item.get("variants") or []) if isinstance(v, dict))
+                    for item in order["items"])
+                self._send_cms(HTTPStatus.OK, {"ok": True, **self.server.ai.parcel_fields(
+                    str(order["customer"]["address"] or ""), products)})
                 return
             match = re.fullmatch(r"/api/cms/orders/([a-fA-F0-9-]{20,})/ameex/label", path)
             if match and method == "POST":

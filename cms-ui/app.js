@@ -1841,18 +1841,36 @@
       ameexInfo.mode === 'test' ? 'صيفط لـ AMEEX (تجربة)' : 'صيفط لـ AMEEX');
   }
 
-  // 🖨️ AMEEX's own label, opened in a new tab that prints by itself
+  // 🖨️ AMEEX's own label, saved as a PDF in Downloads (drawn in a hidden frame: no other page opens)
   async function printAmeexLabel(order, button) {
-    const tab = window.open('', '_blank'); // opened now (on the tap), or the phone blocks it
-    if (tab) { tab.opener = null; tab.document.title = 'الملصق…'; tab.document.body.textContent = 'كنجيبو الملصق من AMEEX…'; }
     button.disabled = true;
+    const code = order.ameex.code;
+    let frame = null;
+    const done = () => { button.disabled = false; if (frame) frame.remove(); window.removeEventListener('message', onMessage); clearTimeout(timer); };
+    const onMessage = (event) => {
+      if (!frame || event.source !== frame.contentWindow || !event.data || !event.data.amaniLabel) return;
+      done();
+      if (!event.data.ok) { toast('ما قدرناش نصاوبو الملف. عاود.', 'error'); return; }
+      const url = URL.createObjectURL(new Blob([event.data.buffer], { type: 'application/pdf' }));
+      const link = h('a', { href: url, download: event.data.name || `AMEEX-${code}.pdf` });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast('تنزل الملصق فـ Downloads ✓', 'success');
+    };
+    const timer = setTimeout(() => { done(); toast('AMEEX طولات بزاف. عاود.', 'error'); }, 45000);
+    window.addEventListener('message', onMessage);
+    toast('كنوجدو الملصق…');
     try {
       const data = await api(`/orders/${order.order_id}/ameex/label`, { method: 'POST', body: {} });
-      if (tab) tab.location.href = data.url; else window.location.href = data.url;
+      frame = h('iframe', { class: 'ameex-pdf-frame', title: 'الملصق', 'aria-hidden': 'true', tabindex: '-1' });
+      frame.src = `${data.url}?mode=pdf`;
+      document.body.append(frame);
     } catch (error) {
-      if (tab) tab.close();
+      done();
       toast(error.message, 'error');
-    } finally { button.disabled = false; }
+    }
   }
 
   // the city written by the buyer (often in Arabic) → AMEEX's list

@@ -571,3 +571,4 @@ input[type=date] { color-scheme: inherit; }
 .ameex-test small { color: var(--muted); direction: rtl; }
 .ameex-langs { display: flex; gap: 6px; margin-bottom: 6px; }
 .ameex-langs[hidden] { display: none; }
+.ameex-pdf-frame { position: fixed; left: -10000px; top: 0; width: 900px; height: 1400px; border: 0; opacity: 0; pointer-events: none; }

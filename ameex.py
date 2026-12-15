@@ -264,6 +264,14 @@ class Ameex:
         html = "".join(str(p.get("html") or "") for p in pages if isinstance(p, dict))
         return {"html": html, "format": str(found.get("format") or default_format), "page": page, "width": width}
 
+    def page_size(self) -> tuple[float, float]:
+        """The paper (mm, width × height) of the label size chosen in the CMS."""
+        page = LABELS[self._settings["label"]][2]
+        if page == "A4":
+            return 210.0, 297.0
+        width, height = (float(part.removesuffix("mm")) for part in page.split())
+        return width, height
+
     def _print(self, code: str, size: str) -> dict[str, Any]:
         return self._call("POST", f"Delivery/Parcels/Print/ParcelCode/{urllib.parse.quote(code)}?LabelType={size}",
                           whole=True)
@@ -370,6 +378,69 @@ def _parcel_code(answer: Any, depth: int = 0) -> str:
             if found:
                 return found
     return ""
+
+
+ASSET_HOSTS = ("ameex.app", "ameex.ma")
+_asset_cache: dict[str, tuple[float, str]] = {}
+
+
+def _asset_allowed(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return url.startswith("https://") and any(host == h or host.endswith("." + h) for h in ASSET_HOSTS)
+
+
+def _fetch_asset(url: str, limit: int) -> tuple[bytes, str] | None:
+    """An image or stylesheet of AMEEX's label (only from AMEEX's own sites, small, 25 s at most)."""
+    if not _asset_allowed(url):
+        return None
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": "AmaniShop/1.0"})
+        with urllib.request.urlopen(request, timeout=25) as response:
+            data = response.read(limit + 1)
+            kind = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
+    return (data, kind) if len(data) <= limit else None
+
+
+def inline_label(html_text: str, css_url: str) -> tuple[str, str]:
+    """AMEEX's label with its pictures (QR codes, logo) put inside it, and its stylesheet's text.
+    The browser can then draw it into a PDF itself (it may not read pictures from another site)."""
+    import base64
+
+    def picture(match: re.Match) -> str:
+        url = html_unescape(match.group(2))
+        cached = _asset_cache.get(url)
+        if cached and time.time() - cached[0] < 3600:
+            return f"{match.group(1)}{cached[1]}{match.group(3)}"
+        found = _fetch_asset(url, 700_000)
+        if not found or not found[1].startswith("image/"):
+            return match.group(0)
+        data_url = f"data:{found[1]};base64,{base64.b64encode(found[0]).decode()}"
+        if len(_asset_cache) > 200:
+            _asset_cache.clear()
+        _asset_cache[url] = (time.time(), data_url)
+        return f"{match.group(1)}{data_url}{match.group(3)}"
+
+    html_text = re.sub(r"""(<img\b[^>]*?\bsrc=["'])(https://[^"']+)(["'])""", picture, html_text, count=20, flags=re.I)
+    css_text = ""
+    cached = _asset_cache.get(css_url)
+    if cached and time.time() - cached[0] < 12 * 3600:
+        css_text = cached[1]
+    else:
+        found = _fetch_asset(css_url, 1_500_000)
+        if found and "css" in found[1]:
+            css_text = found[0].decode("utf-8", "replace")
+            css_text = re.sub(r"""url\(\s*(['"]?)(?!data:|https?:|#)([^'")]+)\1\s*\)""",
+                              lambda m: f"url('{urllib.parse.urljoin(css_url, m.group(2))}')", css_text)
+            css_text = re.sub(r"(?i)</style", "<\\/style", css_text)
+            _asset_cache[css_url] = (time.time(), css_text)
+    return html_text, css_text
+
+
+def html_unescape(text: str) -> str:
+    import html as html_module
+    return html_module.unescape(text)
 
 
 def _label_text(text: str) -> str:

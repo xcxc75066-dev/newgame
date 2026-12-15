@@ -64,7 +64,8 @@ from assistant import ProductAssistant  # noqa: E402
 from product_inbox import ProductInbox  # noqa: E402
 from replay import ReplayStore  # noqa: E402
 from ameex import Ameex, AmeexError, clean_status as ameex_clean_status, order_status_for as ameex_order_status_for  # noqa: E402
-from ameex import FINAL as AMEEX_FINAL  # noqa: E402
+from ameex import FINAL as AMEEX_FINAL
+from ameex import inline_label as ameex_inline_label  # noqa: E402
 from ai_writer import AiWriter  # noqa: E402
 from translator import LANGUAGES as SHOP_LANGUAGES, Translator  # noqa: E402
 
@@ -1297,8 +1298,8 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
         # Our own editor always sends this header. A page on another site cannot
         # (custom headers need CORS permission, which the CMS never gives).
         label = re.fullmatch(r"/api/cms/ameex-label/([A-Za-z0-9_-]{30,60})", path)
-        if label and method == "GET":  # opened in a new tab (no custom header): the ticket is the secret
-            self._send_ameex_label(label.group(1))
+        if label and method == "GET":  # opened in a frame or a tab (no custom header): the ticket is the secret
+            self._send_ameex_label(label.group(1), as_pdf=(query.get("mode") or [""])[0] == "pdf")
             return
         if self.headers.get("X-Amani-CMS") != "1":
             self._send_cms(HTTPStatus.FORBIDDEN, {"ok": False, "message": "Forbidden."})
@@ -1586,7 +1587,9 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     raise CmsError(404, "هاد الطلب ما تصيفطش لـ AMEEX.")
                 if order["ameex"]["code"].startswith("SBX-"):
                     raise CmsError(400, "هادا كولي ديال التجربة (SBX-)، ما عندوش ملصق. عاود صيفط الطلب لـ AMEEX بالمفتاح الحقيقي.")
-                ticket = self.server.keep_ameex_label(order["ameex"]["code"], ameex.label(order["ameex"]["code"]))
+                found = ameex.label(order["ameex"]["code"])
+                found["paper"] = ameex.page_size()
+                ticket = self.server.keep_ameex_label(order["ameex"]["code"], found)
                 self._send_cms(HTTPStatus.OK, {"ok": True, "url": f"/api/cms/ameex-label/{ticket}"})
                 return
             if path == "/api/cms/ameex/cities" and method == "GET":
@@ -1636,8 +1639,9 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
         except AmeexError as exc:
             self._send_cms(HTTPStatus.BAD_GATEWAY, {"ok": False, "message": str(exc)})
 
-    def _send_ameex_label(self, ticket: str) -> None:
-        """The label page: AMEEX's html, sized for the printer, printing by itself.
+    def _send_ameex_label(self, ticket: str, as_pdf: bool = False) -> None:
+        """The label page: AMEEX's html, sized for the printer. as_pdf: drawn into a PDF inside a hidden frame
+        of the CMS, which saves it in Downloads (no other page opens).
         AMEEX's html is not ours, so the page runs sandboxed (no cookies, no CMS access, no other script)."""
         found = self.server.ameex_label(ticket)
         if found is None:
@@ -1652,6 +1656,56 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
         markup = re.sub(r"(?is)<script.*?</script>", "", markup)
         nonce = secrets.token_urlsafe(16)
         width, esc = int(label["width"]), lambda value: html.escape(value, quote=True)
+        if as_pdf:
+            markup, css_text = label.get("inlined") or ameex_inline_label(markup, css_url)
+            label["inlined"] = (markup, css_text)  # a second tap within 5 minutes does not fetch again
+            paper_w, paper_h = label.get("paper") or (101.6, 152.4)
+            libraries = self.server.pdf_libraries()
+            page = f"""<!DOCTYPE html>
+<html dir="ltr"><head><meta charset="utf-8"><title>{esc(code)}</title>
+{"<style>" + css_text + "</style>" if css_text else f'<link rel="stylesheet" href="{esc(css_url)}">'}
+<style>
+html, body {{ margin: 0; padding: 0; background: #fff; }}
+.Print_Modal_Box .preview-container {{ width: {width}px; margin: 0 !important; overflow: visible !important; }}
+#html-to-pdf {{ width: {width}px; background: #fff; }}
+</style></head>
+<body><div class="Print_Modal_Box"><div class="preview-container"><div id="html-to-pdf">{markup}</div></div></div>
+<script nonce="{nonce}">{libraries}</script>
+<script nonce="{nonce}">
+(function () {{
+  function answer(message) {{ window.parent.postMessage(Object.assign({{ amaniLabel: true }}, message), '*'); }}
+  function draw() {{
+    var box = document.getElementById('html-to-pdf');
+    html2canvas(box, {{ scale: 4, backgroundColor: '#ffffff', logging: false, useCORS: false }}).then(function (canvas) {{
+      var W = {paper_w}, H = {paper_h}, ratio = canvas.height / canvas.width;
+      var w = W, h = W * ratio;
+      if (h > H) {{ h = H; w = H / ratio; }}
+      var pdf = new window.jspdf.jsPDF({{ unit: 'mm', format: [W, H], orientation: H >= W ? 'portrait' : 'landscape', compress: true }});
+      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', (W - w) / 2, 0, w, h);
+      var buffer = pdf.output('arraybuffer');
+      answer({{ ok: true, name: 'AMEEX-{esc(code)}.pdf', buffer: buffer }});
+    }}).catch(function (error) {{ answer({{ ok: false, message: String(error && error.message || error) }}); }});
+  }}
+  if (document.readyState === 'complete') setTimeout(draw, 300);
+  else window.addEventListener('load', function () {{ setTimeout(draw, 300); }});
+}})();
+</script></body></html>""".encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Robots-Tag", "noindex, nofollow")
+            self.send_header("Content-Security-Policy", (
+                f"default-src 'none'; img-src https: data: blob:; style-src https: 'unsafe-inline'; font-src https: data:; "
+                f"script-src 'nonce-{nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; connect-src 'none'; "
+                # html2canvas draws from a copy of the page in its own frame, which needs the same origin.
+                # AMEEX's html still runs no code: its scripts are removed and only our nonce scripts run.
+                "sandbox allow-scripts allow-same-origin"))
+            self.end_headers()
+            self._write_body(page)
+            return
         page = f"""<!DOCTYPE html>
 <html dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(code)}</title><link rel="stylesheet" href="{esc(css_url)}">
@@ -2136,6 +2190,14 @@ class AmaniHTTPServer(ThreadingHTTPServer):
                 LOGGER.warning("could not prepare the AMEEX parcel of %s", order.get("order_number"), exc_info=True)
 
         threading.Thread(target=run, name="parcel-draft", daemon=True).start()
+
+    def pdf_libraries(self) -> str:
+        """html2canvas + jsPDF (vendor/, MIT), put inside the label page that makes the PDF."""
+        if not getattr(self, "_pdf_libraries", ""):
+            folder = APP_DIR / "vendor"
+            self._pdf_libraries = "\n".join((folder / name).read_text(encoding="utf-8")
+                                             for name in ("html2canvas-1.4.1.min.js", "jspdf-2.5.2.umd.min.js"))
+        return self._pdf_libraries
 
     def keep_ameex_label(self, code: str, label: dict[str, Any]) -> str:
         """Keeps a label 5 minutes behind a one-off secret address (the new tab cannot send our header)."""

@@ -726,6 +726,8 @@
     $('f-description').value = draft.description || '';
     $('aiOptions').hidden = true;
     $('aiOptions').replaceChildren();
+    $('f-paste').value = '';
+    $('pasteHint').hidden = true;
     $('f-price').value = draft.price === '' ? '' : String(draft.price);
     $('f-oldPrice').value = Number(draft.oldPrice) ? String(draft.oldPrice) : '';
     const left = (state.stock || {})[draft.id];
@@ -813,6 +815,54 @@
       $('aiDescribeBtn').disabled = false;
     }
   });
+  // 📋 «لصق المعلومات»: everything the owner pasted → name, description (Modern Standard Arabic), prices,
+  // colors / sizes and categories, filled by the AI. Only what the text gives is filled.
+  $('pasteFillBtn').addEventListener('click', async () => {
+    const draft = state.editing.draft;
+    const text = $('f-paste').value.trim();
+    if (text.length < 3) { toast('لصق شي معلومات على المنتوج أولا', 'error'); $('f-paste').focus(); return; }
+    const filled = [draft.title, draft.description].some((v) => String(v || '').trim());
+    if (filled && !confirm('الاسم والوصف غادي يتبدلو بالجداد. نكملو؟')) return;
+    const button = $('pasteFillBtn');
+    button.disabled = true;
+    const hint = $('pasteHint');
+    hint.hidden = false;
+    hint.className = 'note';
+    hint.textContent = '✨ كنقراو المعلومات ونعمرو المنتوج…';
+    try {
+      const data = await api('/ai/fill', { method: 'POST', body: { text, image: draft.image || '' } });
+      if (data.title) { draft.title = data.title; $('f-title').value = data.title; }
+      if (data.description) { draft.description = data.description; $('f-description').value = data.description; }
+      if (data.price) { draft.price = String(data.price); $('f-price').value = String(data.price); }
+      if (data.oldPrice && data.oldPrice > (Number(draft.price) || 0)) { draft.oldPrice = String(data.oldPrice); $('f-oldPrice').value = String(data.oldPrice); }
+      const groups = [];
+      if (data.colors.length) groups.push({ name: 'Color', options: data.colors.map((name) => newOption(name)) });
+      if (data.sizes.length) groups.push({ name: 'Size', options: data.sizes.map((name) => newOption(name)) });
+      if (groups.length) {
+        draft.colors = [...draft.colors.filter((g) => !groups.some((n) => sameName(n.name, g.name))), ...groups];
+        $('f-hasOptions').checked = true;
+        $('optionsBody').hidden = false;
+      }
+      if (data.categories.length) draft.categories = [...new Set([...(draft.categories || []), ...data.categories])];
+      const notes = ['✓ تعمر المنتوج. راجعو قبل الحفظ.'];
+      if (data.cost) notes.push(`ثمن الشرا: ${money(data.cost)}${data.price ? ` · الربح: ${money(data.price - data.cost)}` : ''}`);
+      if (!data.price) notes.push('الثمن ما كانش فالنص: كتبو بيدك.');
+      if (!draft.image) notes.push('ما تنساش التصاور.');
+      hint.className = 'note good';
+      hint.textContent = notes.join(' · ');
+      markDirty();
+      renderGroups();
+      renderCategoryChecks();
+      renderDiscount();
+      renderPreview();
+    } catch (error) {
+      hint.className = 'note';
+      hint.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   bind('f-price', 'price', (v) => v.replace(',', '.'));
   bind('f-oldPrice', 'oldPrice', (v) => v.replace(',', '.'));
   $('f-price').addEventListener('input', renderDiscount);
@@ -1673,6 +1723,7 @@
     renderStages();
     if (reset) $('orderList').replaceChildren(h('div', { class: 'spinner' }));
     if (reset) loadAmeexSummary();
+    if (reset) loadOrdersExport();
     try {
       const data = await api(`/orders?${params}`);
       state.orders.items.push(...data.orders);
@@ -1682,10 +1733,72 @@
       $('moreOrders').hidden = data.orders.length < pageSize;
       renderStages();
       renderOrders();
+      renderOrdersExport();
     } catch (error) {
       $('orderList').replaceChildren();
       toast(error.message, 'error');
     }
+  }
+
+  // 📄 «تصدير الكل»: the confirmed orders in one PDF. The server makes it (it goes on even when the CMS is
+  // closed); when it is ready, a download button shows here.
+  let ordersExport = { state: 'none' };
+  let exportTimer = null;
+  async function loadOrdersExport(again) {
+    clearTimeout(exportTimer);
+    const before = ordersExport.state;
+    try { ordersExport = await api('/orders/export'); } catch (_) { /* shown again on the next look */ }
+    if (ordersExport.state === 'working') exportTimer = setTimeout(() => loadOrdersExport(true), 2500);
+    if (again && before === 'working' && ordersExport.state === 'ready') toast('ملف الـ PDF واجد ✓ ضغط «تنزيل»', 'success');
+    if (again && before === 'working' && ordersExport.state === 'failed') toast('ما قدرناش نصاوبو الملف. عاود.', 'error');
+    renderOrdersExport();
+  }
+
+  function renderOrdersExport() {
+    const box = $('ordersExport');
+    box.hidden = state.orders.status !== 'confirmed';
+    if (box.hidden) return;
+    const count = (state.orders.counts || {}).confirmed || 0;
+    const working = ordersExport.state === 'working';
+    const start = h('button', {
+      type: 'button', class: `btn ${ordersExport.state === 'ready' ? 'secondary' : 'primary'} small`, icon: 'printer',
+      disabled: working || !count,
+      onclick: async () => {
+        try { ordersExport = await api('/orders/export', { method: 'POST', body: {} }); }
+        catch (error) { toast(error.message, 'error'); return; }
+        toast('بدينا نصاوبو الملف. تقدر تخرج، غادي يكمل بوحدو.');
+        loadOrdersExport(true);
+      }
+    }, working ? 'كيتصاوب الملف…' : ordersExport.state === 'ready' ? 'عاود التصدير' : `تصدير الكل PDF (${count})`);
+    const parts = [start];
+    if (working) parts.push(h('small', { class: 'hint', text: 'تقدر تخرج من الموقع، الملف كيتصاوب بوحدو.' }));
+    if (ordersExport.state === 'ready') {
+      parts.unshift(h('button', { type: 'button', class: 'btn primary small', icon: 'download', onclick: downloadOrdersExport },
+        `تنزيل PDF · ${ordersExport.count} طلب`));
+      parts.push(h('small', { class: 'hint', text: `تصاوب ${ago(ordersExport.made_at)}` }));
+    }
+    box.replaceChildren(...parts);
+  }
+
+  async function downloadOrdersExport(event) {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const response = await fetch(`${API}/orders/export/file`, { headers: { 'X-Amani-CMS': '1' }, credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) {
+        let message = 'ما قدرناش ننزلو الملف. عاود.';
+        try { message = (await response.json()).message || message; } catch (_) { /* not JSON */ }
+        throw new Error(message);
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = h('a', { href: url, download: ordersExport.name || 'Amani-commandes.pdf' });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast('تنزل الملف فـ Downloads ✓', 'success');
+    } catch (error) { toast(error.message, 'error'); }
+    finally { button.disabled = false; }
   }
 
   function whatsappNumber(phone) {
@@ -1739,6 +1852,7 @@
       }
       renderStages();
       renderOrders();
+      renderOrdersExport();
       toast(`الحالة: ${STATUSES[order.status]}`, 'success');
     } catch (error) {
       toast(error.message, 'error');

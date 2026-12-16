@@ -70,6 +70,7 @@
           <button class="icon-btn" id="refreshOrders" type="button" aria-label="تحديث" data-icon="refresh"></button>
         </header>
         <div class="chips scroll-x" id="orderStages" role="group" aria-label="مراحل الطلب"></div>
+        <div class="orders-export" id="ordersExport" hidden></div>
         <div id="orderList" class="order-list"></div>
         <button class="btn ghost block" id="moreOrders" type="button" hidden>تحميل المزيد</button>
       </section>
@@ -230,6 +231,14 @@
       </div>
       <form id="editorForm" class="sheet-body" novalidate>
         <section class="preview-card" id="editorPreview" aria-label="معاينة فالمتجر"></section>
+
+        <fieldset class="card paste-card">
+          <legend>📋 لصق المعلومات</legend>
+          <p class="note">لصق هنا كلشي على المنتوج (رسالة المورد، الثمن، الألوان، الأحجام…) وضغط الزر: الاسم والوصف بالعربية الفصحى، والثمن والألوان والتصنيف كيتعمرو بوحدهم.</p>
+          <textarea id="f-paste" rows="4" dir="auto" maxlength="6000" placeholder="مثال: قطاعة الخضرة 8 شفرات، ثمن الجملة 45 درهم، كنبيعها بـ 149، اللون أخضر…"></textarea>
+          <button type="button" class="btn primary block" id="pasteFillBtn"><span data-icon="spark"></span>عمّر المنتوج من النص</button>
+          <p class="note" id="pasteHint" hidden></p>
+        </fieldset>
 
         <fieldset class="card">
           <legend>الصورة *</legend>

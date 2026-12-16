@@ -572,3 +572,11 @@ input[type=date] { color-scheme: inherit; }
 .ameex-langs { display: flex; gap: 6px; margin-bottom: 6px; }
 .ameex-langs[hidden] { display: none; }
 .ameex-pdf-frame { position: fixed; left: -10000px; top: 0; width: 900px; height: 1400px; border: 0; opacity: 0; pointer-events: none; }
+
+/* 📄 «تصدير الكل PDF» above the confirmed orders */
+.orders-export { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 12px; }
+.orders-export .hint { flex-basis: 100%; }
+
+/* 📋 «لصق المعلومات» at the top of the product editor */
+.paste-card textarea { width: 100%; margin-bottom: 10px; }
+.paste-card .note[hidden] { display: none; }

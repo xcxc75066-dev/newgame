@@ -58,6 +58,8 @@ def topic_of(question: str) -> str:
 
 
 class ProductAssistant:
+    last_error: str = ""  # the last Gemini error of the chat (shown in the CMS statistics)
+
     def __init__(self, database_path: Path, ai: Any = None) -> None:
         self.database_path = Path(database_path)
         self.ai = ai  # AiWriter (Gemini)

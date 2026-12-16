@@ -1201,6 +1201,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                 "video": {"src": str(video.get("src") or ""), "poster": str(video.get("poster") or "")} if video and video.get("src") else None,
                 "colors": product.get("colors") or [],
                 "assistant": self.server.assistant.enabled(),
+                "questions": self.server.assistant.questions_for(product) if self.server.assistant.enabled() else [],
             }
         product_json = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
         page = page_path.read_text(encoding="utf-8").replace("__PRODUCT_JSON__", product_json)
@@ -1389,6 +1390,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                     payload.get("lists"), payload.get("version"), payload.get("categories")
                 )
                 LOGGER.info("cms_products_saved ip=%s", self._get_client_ip())
+                self.server.categorize_soon()  # 🗂 products left without a category get one
                 self._send_cms(HTTPStatus.OK, {
                     "ok": True, "lists": lists, "version": version, "categories": cms.content.categories(),
                 })
@@ -1485,6 +1487,7 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/cms/inbox/publish" and method == "POST":
                 self._send_cms(HTTPStatus.OK, {"ok": True, **inbox.publish(self._read_json())})
+                self.server.categorize_soon()
                 return
             if path == "/api/cms/inbox/name" and method == "POST":
                 self._send_cms(HTTPStatus.OK, {"ok": True, **inbox.name_now(self._read_json().get("id"))})
@@ -2251,6 +2254,93 @@ class AmaniHTTPServer(ThreadingHTTPServer):
                                              for name in ("html2canvas-1.4.1.min.js", "jspdf-2.5.2.umd.min.js"))
         return self._pdf_libraries
 
+    # ------------------------------------------------------- 🗂 categories chosen by themselves
+    def categorize_soon(self) -> None:
+        """Products without a category get one (Gemini): an existing one that fits, or a new one made for them."""
+        if self.ai.configured():
+            threading.Thread(target=self.auto_categorize, name="auto-categories", daemon=True).start()
+
+    def auto_categorize(self) -> int:
+        if not self._categorize_lock.acquire(blocking=False):
+            self._categorize_again = True  # one more round when this one ends
+            return 0
+        try:
+            done = 0
+            while True:
+                self._categorize_again = False
+                done += self._categorize_once()
+                if not self._categorize_again:
+                    return done
+        except Exception:  # noqa: BLE001 - tried again on the next save
+            LOGGER.exception("Automatic categories failed.")
+            return 0
+        finally:
+            self._categorize_lock.release()
+
+    def _categorize_once(self) -> int:
+        content = self.cms.content
+        lists, _ = content.read()
+        waiting: dict[str, dict[str, str]] = {}
+        for product in (p for products in lists.values() for p in products):
+            pid = str(product.get("id") or "")
+            if not pid or product.get("categories") or pid in waiting:
+                continue
+            asked = f"{product.get('title')}|{product.get('description')}"
+            if self._categorize_tried.get(pid) == asked:
+                continue
+            waiting[pid] = {"id": pid, "title": str(product.get("title") or ""),
+                            "description": str(product.get("description") or ""), "asked": asked}
+        if not waiting:
+            return 0
+        batch = list(waiting.values())[:30]
+        for item in batch:
+            self._categorize_tried[item["id"]] = item["asked"]
+        answer = self.ai.categorize(batch, content.categories())
+        for _ in range(4):
+            categories = content.categories()
+            by_title = {c["title"].casefold(): c["id"] for c in categories}
+            used = {c["id"] for c in categories}
+            chosen: dict[str, list[str]] = {}
+            for pid, row in answer.items():
+                if pid not in waiting:
+                    continue
+                ids = list(row["categories"])
+                if not ids and row["new"]:
+                    existing = by_title.get(row["new"].casefold())
+                    if existing is None:  # a new category, shown in the shop's menu
+                        slug = row.get("slug") or ""
+                        new_id = slug if cms_backend.CATEGORY_ID_PATTERN.fullmatch(slug) and slug not in used \
+                            else f"cat-{secrets.token_hex(3)}"
+                        categories.append({"id": new_id, "title": row["new"], "hidden": False})
+                        used.add(new_id)
+                        by_title[row["new"].casefold()] = new_id
+                        existing = new_id
+                    ids = [existing]
+                if ids:
+                    chosen[pid] = ids
+            if not chosen:
+                return 0
+            lists, version = content.read()
+            changed = 0
+            for products in lists.values():
+                for product in products:
+                    pid = str(product.get("id") or "")
+                    if pid in chosen and not product.get("categories"):
+                        product["categories"] = chosen[pid]
+                        changed += 1
+            if not changed:
+                return 0
+            try:
+                content.save(lists, version, categories)
+            except CmsError as error:
+                if error.status == 409:  # the owner saved at the same moment: read again
+                    time.sleep(0.5)
+                    continue
+                raise
+            LOGGER.info("auto categories: %s products", changed)
+            return changed
+        return 0
+
     # ------------------------------------------------------- 📄 confirmed orders → one PDF
     @property
     def export_file(self) -> Path:
@@ -2366,13 +2456,17 @@ class AmaniHTTPServer(ThreadingHTTPServer):
         self.ai = AiWriter(self.cms.content)  # "✨ اقترح وصف" (Gemini, key in .env)
         self.inbox.ai = self.ai  # new inbox cards get their name from the photo
         self.translator = Translator(self.cms.content, self.ai)  # shop texts in ar / fr / en
-        self.assistant = ProductAssistant(config.db_path)  # 💬 "ask any question" on the ad page (OpenRouter)
+        self.assistant = ProductAssistant(config.db_path, self.ai)  # 💬 "ask any question" on the product page (Gemini)
         self.replays = ReplayStore(config.db_path.with_name("replays.sqlite3"))  # 🎥 visit videos (CMS only)
         self._labels: dict[str, tuple[float, str, dict[str, Any]]] = {}  # 🖨️ AMEEX labels waiting to open
         self._labels_lock = threading.Lock()
         self.ameex = Ameex(config.db_path.parent)  # 🚚 AMEEX delivery (keys in data/ameex.json)
+        self._categorize_lock = threading.Lock()
+        self._categorize_again = False
+        self._categorize_tried: dict[str, str] = {}  # product id → what was asked (not asked again if unchanged)
         self._export: dict[str, Any] = {}  # 📄 the confirmed orders' PDF, made in the background
         self._export_lock = threading.Lock()
+        self.categorize_soon()  # 🗂 products already in the shop without a category
         super().__init__((config.host, config.port), AmaniRequestHandler)
 
 

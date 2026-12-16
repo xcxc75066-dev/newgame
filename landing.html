@@ -387,7 +387,7 @@
     // ---------------- 💬 "ask any question about this product" (AI, from the product's facts only)
     if (product.assistant) {
       const log = el('div', { class: 'ask-log' });
-      const input = el('input', { type: 'text', maxlength: '300', placeholder: 'اكتب سؤالك هنا…', 'aria-label': 'سؤالك' });
+      const input = el('input', { type: 'text', maxlength: '300', placeholder: 'نص السؤال…', 'aria-label': 'السؤال' });
       const send = el('button', { type: 'submit', text: 'إرسال' });
       const history = [];
       let busy = false;
@@ -397,7 +397,7 @@
         busy = true; send.disabled = true; input.value = '';
         step('ask');
         log.append(el('p', { class: 'q', text: question }));
-        const wait = el('p', { class: 'a wait', text: '… كنكتب الجواب' });
+        const wait = el('p', { class: 'a wait', text: '… جارٍ كتابة الرد' });
         log.append(wait);
         wait.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         const id = ids();
@@ -408,17 +408,17 @@
           const data = await response.json().catch(() => ({}));
           answer = data.answer || data.error || '';
         } catch (_) { /* below */ }
-        if (!answer) answer = 'سمح لينا، ما قدرناش نجاوبو دابا. راسلنا على واتساب ونجاوبوك بسرعة 🙏';
+        if (!answer) answer = 'تعذّر الرد حالياً. للاستفسار: واتساب +212 754-708678';
         wait.classList.remove('wait'); wait.textContent = answer;
         history.push({ role: 'user', content: question }, { role: 'assistant', content: answer });
         busy = false; send.disabled = false;
       };
-      const chips = ['شحال كيوصل التوصيل؟', 'واش نقدر نشوفو قبل ما نخلص؟', 'شنو الألوان والمقاسات؟', 'واش الجودة مزيانة؟']
+      const chips = (Array.isArray(product.questions) ? product.questions : []).slice(0, 4)
         .map((q) => el('button', { type: 'button', text: q, onclick: () => askNow(q) }));
       const row = el('form', { class: 'ask-row', onsubmit: (e) => { e.preventDefault(); askNow(input.value); } }, input, send);
       page.append(el('section', { class: 'ask', id: 'ask' },
-        el('h3', { text: '💬 اسأل أي سؤال حول هذا المنتج' }),
-        el('p', { class: 'sub', text: 'المساعد كيجاوبك فالحين، بالدارجة ولا العربية ولا الفرنسية.' }),
+        el('h3', { text: '💬 مساعد المنتج' }),
+        el('p', { class: 'sub', text: 'يجيب المساعد فوراً اعتماداً على معلومات هذه الصفحة.' }),
         el('div', { class: 'ask-chips' }, ...chips), log, row));
     }
 

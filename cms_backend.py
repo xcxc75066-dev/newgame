@@ -284,6 +284,39 @@ def slugify(text: str) -> str:
     return slug[:80] or "product"
 
 
+MAX_PACKS = 5
+
+
+def clean_product_packs(value: Any, label: str = "المنتج") -> list[dict[str, Any]]:
+    """Quantity offers: [{qty: pieces, price: price for all of them, best: selected first}].
+    Empty = the usual quantity buttons. Sorted by pieces; exactly one is «best» when there are any."""
+    if not value:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_PACKS:
+        raise CmsError(400, f"{label}: الحد الأقصى {MAX_PACKS} عروض ديال الكمية.")
+    packs: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for pack in value:
+        if not isinstance(pack, dict):
+            raise CmsError(400, f"{label}: عرض كمية غير صالح.")
+        try:
+            qty = int(str(pack.get("qty") or "").strip())
+        except ValueError:
+            qty = 0
+        if not 1 <= qty <= 99:
+            raise CmsError(400, f"{label}: عدد القطع فالعرض خاصو يكون بين 1 و 99.")
+        if qty in seen:
+            raise CmsError(400, f"{label}: عرض «{qty}» مكرر.")
+        seen.add(qty)
+        price = _number(pack.get("price"), f"{label} - ثمن عرض {qty}", minimum=Decimal("0.01"), maximum=Decimal("1000000"))
+        packs.append({"qty": qty, "price": price, "best": bool(pack.get("best"))})
+    packs.sort(key=lambda p: p["qty"])
+    best = next((p for p in packs if p["best"]), None) or packs[0]
+    for pack in packs:
+        pack["best"] = pack is best
+    return packs
+
+
 def clean_product(
     raw: Any, order: int, used_ids: set[str], used_slugs: set[str]
 ) -> dict[str, Any]:
@@ -392,6 +425,8 @@ def clean_product(
             raise CmsError(400, f"{label}: صورة الفيديو غير صالحة.")
         clean_video = {"src": src, "poster": poster}
 
+    clean_packs = clean_product_packs(raw.get("packs"), label)
+
     sections = raw.get("sections")
     if isinstance(sections, list):
         sections = [s for s in (str(x).lower() for x in sections) if s in KNOWN_SECTIONS]
@@ -413,6 +448,7 @@ def clean_product(
         "sections": sections,
         "badges": clean_badges,
         "colors": clean_groups,
+        "packs": clean_packs,
         "hidden": bool(raw.get("hidden")),
         "addedAt": clean_date(raw.get("addedAt")),
     }

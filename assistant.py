@@ -133,6 +133,19 @@ class ProductAssistant:
                 lines.append(f"Old price (crossed out): {old:g} DH")
         except (TypeError, ValueError):
             pass
+        packs = [p for p in product.get("packs") or [] if isinstance(p, dict)]
+        if packs:
+            offers = []
+            for pack in packs:
+                try:
+                    qty, total = int(pack.get("qty")), float(pack.get("price"))
+                except (TypeError, ValueError):
+                    continue
+                offers.append(f"{qty} piece{'s' if qty > 1 else ''}: {total:g} DH for all of them"
+                              + (" (selected first)" if pack.get("best") else ""))
+            if offers:
+                lines.append("Quantity offers (the order form shows these instead of a quantity; "
+                             "delivery included): " + "; ".join(offers))
         description = " ".join(str(product.get("description") or "").split())[:1500]
         if description:
             lines.append(f"Description: {description}")

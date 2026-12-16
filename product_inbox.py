@@ -368,6 +368,70 @@ class ProductInbox:
                              name="inbox-name", daemon=True).start()
         return item["id"]
 
+    # ------------------------------------------------- 📦 products sent from the chat (product-drops/)
+    def import_drops(self, folder: Path) -> int:
+        """Each folder in product-drops/ (photos + info.json, pushed with the code) becomes one card in «الوارد»,
+        once: its photos are already there, so nothing has to be uploaded from the phone."""
+        if not folder.is_dir():
+            return 0
+        done_path = self.dir / "drops-imported.json"
+        try:
+            done = set(json.loads(done_path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            done = set()
+        added = 0
+        for drop in sorted(p for p in folder.iterdir() if p.is_dir() and re.fullmatch(r"[a-z0-9-]{2,60}", p.name)):
+            if drop.name in done:
+                continue
+            try:
+                info = json.loads((drop / "info.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(info, dict):
+                continue
+            images = []
+            for photo in sorted(p for p in drop.iterdir() if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"})[:MAX_PHOTOS]:
+                try:
+                    images.append(self.content.save_upload(photo.read_bytes()))
+                except (OSError, CmsError):
+                    continue
+            if not images:
+                continue
+            title = " ".join(str(info.get("title") or "").split())[:120]
+            description = str(info.get("description") or "").strip()[:2000]
+
+            def money(key: str) -> float:
+                try:
+                    value = float(info.get(key) or 0)
+                except (TypeError, ValueError):
+                    return 0
+                return value if 0 < value < 1_000_000 else 0
+
+            cost = money("cost") or None
+            price, old_price = money("price"), money("oldPrice")
+            if not price:
+                price, old_price = suggest_prices(cost, None, None)
+            text = " ".join([title, description])
+            item = {
+                "id": secrets.token_hex(4), "created": time.time(), "source": "chat", "link": "",
+                "images": images, "names": [title] if title else [], "title": title, "names_from_photo": False,
+                "description": description, "price": price, "oldPrice": old_price, "cost": cost,
+                "categories": suggest_categories(self.content.categories(), text),
+                "types": suggest_types(self.content.types(), text),
+                "market": {},
+            }
+            with self._lock:
+                items = self._load()
+                items[item["id"]] = item
+                self._save(items)
+            done.add(drop.name)
+            added += 1
+        if added:
+            temp = done_path.with_suffix(".tmp")
+            temp.write_text(json.dumps(sorted(done)), encoding="utf-8")
+            os.replace(temp, done_path)
+        return added
+
     def _name_from_photo(self, item_id: str, image: str) -> None:
         """The card's name comes from the photo (Gemini), not from the supplier or Google."""
         try:

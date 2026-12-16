@@ -1496,6 +1496,11 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/cms/ai/name" and method == "POST":
                 self._send_cms(HTTPStatus.OK, {"ok": True, "names": self.server.ai.name_from_photo(self._read_json().get("image"))})
                 return
+            if path == "/api/cms/ai/fill" and method == "POST":  # 📋 «الصق المعلومات» in a new product
+                payload = self._read_json()
+                self._send_cms(HTTPStatus.OK, {"ok": True, **self.server.ai.product_from_text(
+                    payload.get("text"), cms.content.categories(), payload.get("image") or None)})
+                return
             if path == "/api/cms/ai/describe" and method == "POST":
                 self._send_cms(HTTPStatus.OK, {"ok": True, "options": self.server.ai.describe(self._read_json())})
                 return
@@ -2354,6 +2359,10 @@ class AmaniHTTPServer(ThreadingHTTPServer):
         # Supplier products sent by monitor.py wait in the CMS inbox ("📥 الوارد").
         public_url = next((o for o in config.allowed_origins if o.startswith("https://")), "")
         self.inbox = ProductInbox(self.cms, config.db_path.parent, public_url)
+        try:  # 📦 products sent from the chat with their photos (product-drops/) → «الوارد»
+            self.inbox.import_drops(APP_DIR / "product-drops")
+        except Exception:  # noqa: BLE001  (never stops the shop from starting)
+            LOGGER.exception("product-drops could not be read.")
         self.ai = AiWriter(self.cms.content)  # "✨ اقترح وصف" (Gemini, key in .env)
         self.inbox.ai = self.ai  # new inbox cards get their name from the photo
         self.translator = Translator(self.cms.content, self.ai)  # shop texts in ar / fr / en

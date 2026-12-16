@@ -1591,14 +1591,13 @@
         h('input', { type: 'checkbox', checked: form.categories.includes(c.id), onchange: (e) => {
           form.categories = e.target.checked ? [...new Set([...form.categories, c.id])] : form.categories.filter((id) => id !== c.id);
         } }), c.title, c.hidden ? ' (مخفي)' : '')))
-      : h('p', { class: 'hint', text: 'ما كاين حتى تصنيف. زيدهم من «المزيد ← التصنيفات».' });
+      : h('p', { class: 'hint', text: 'ما كاين حتى تصنيف دابا: غادي يتزاد واحد مناسب بوحدو.' });
 
     const decide = async (hidden, button) => {
       if (!form.title.trim()) return toast('كتب سمية المنتوج', 'error');
       if (!(Number(form.price) > 0)) return toast('كتب الثمن', 'error');
       if (!form.images.length) return toast('ختار على الأقل تصويرة وحدة', 'error');
       if (form.stock && !/^\d{1,6}$/.test(form.stock)) return toast('المخزون خاصو يكون رقم (ولا خليه خاوي).', 'error');
-      if (!form.categories.length && state.inboxCategories.length && !confirm('ما ختاريتي حتى تصنيف. نزيدو بلا تصنيف؟')) return;
       button.disabled = true;
       try {
         await api('/inbox/publish', { method: 'POST', body: {
@@ -1668,7 +1667,7 @@
       h('div', {}, optionsSwitch, groupsBox),
       h('label', { class: 'field' }, h('span', { text: 'الوصف' }), description),
       aiButton, aiBox,
-      h('div', {}, h('small', { class: 'muted', text: 'التصنيف:' }), cats),
+      h('div', {}, h('small', { class: 'muted', text: 'التصنيف (اختياري، خاوي = كيتختار بوحدو):' }), cats),
       h('div', {}, h('small', { class: 'muted', text: 'النوع (للمنتوجات المشابهة):' }),
         typeCheckList(form.types, (id, on) => {
           form.types = on ? [...new Set([...form.types, id])].slice(0, 5) : form.types.filter((x) => x !== id);
@@ -2570,10 +2569,10 @@
             ['سؤالات', ask.questions],
             ['زوار سولو', ask.visitors],
             ['✅ طلبو من بعد ما سولو', ask.ordered],
-            ...(ask.failed ? [['⚠️ ما قدرش يجاوب (مشكل فـ OpenRouter)', ask.failed]] : [])
+            ...(ask.failed ? [['⚠️ ما قدرش يجاوب (مشكل فـ Gemini)', ask.failed]] : [])
           ]),
           ask.model ? h('p', { class: 'hint', text: `🤖 الموديل: ${ask.model}` }) : null,
-          ask.last_error ? h('div', { class: 'alert' }, icon('alert'), `آخر خطأ من OpenRouter: ${ask.last_error}`) : null,
+          ask.last_error ? h('div', { class: 'alert' }, icon('alert'), `آخر خطأ من Gemini: ${ask.last_error}`) : null,
           ask.topics.length ? h('div', {}, h('p', { class: 'hint', text: 'على شنو كيسولو:' }),
             pills(ask.topics, (x) => `${x.label}: ${x.count}`)) : null,
           h('p', { class: 'hint', text: '🗨️ آخر الأسئلة والأجوبة:' }),

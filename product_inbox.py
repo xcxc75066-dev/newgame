@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import hmac
 import json
 import math
@@ -370,27 +371,32 @@ class ProductInbox:
 
     # ------------------------------------------------- 📦 products sent from the chat (product-drops/)
     def import_drops(self, folder: Path) -> int:
-        """Each folder in product-drops/ (photos + info.json, pushed with the code) becomes one card in «الوارد»,
-        once: its photos are already there, so nothing has to be uploaded from the phone."""
+        """Each folder in product-drops/ (photos + info.json, pushed with the code) becomes one card in «الوارد»:
+        its photos are already there, so nothing has to be uploaded from the phone. When a folder changes and its
+        card is still in «الوارد», the card is updated (new photos and texts) instead of a second card."""
         if not folder.is_dir():
             return 0
         done_path = self.dir / "drops-imported.json"
         try:
-            done = set(json.loads(done_path.read_text(encoding="utf-8")))
+            kept = json.loads(done_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, TypeError):
-            done = set()
-        added = 0
+            kept = {}
+        # older files: a list of names (imported, fingerprint unknown)
+        done: dict[str, str] = {str(n): "" for n in kept} if isinstance(kept, list) else \
+            {str(k): str(v) for k, v in kept.items()} if isinstance(kept, dict) else {}
+        changed = 0
         for drop in sorted(p for p in folder.iterdir() if p.is_dir() and re.fullmatch(r"[a-z0-9-]{2,60}", p.name)):
-            if drop.name in done:
-                continue
+            photos = sorted(p for p in drop.iterdir() if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"})[:MAX_PHOTOS]
             try:
-                info = json.loads((drop / "info.json").read_text(encoding="utf-8"))
+                info_bytes = (drop / "info.json").read_bytes()
+                info = json.loads(info_bytes.decode("utf-8"))
+                fingerprint = hashlib.sha256(info_bytes + b"".join(p.read_bytes() for p in photos)).hexdigest()[:20]
             except (OSError, ValueError):
                 continue
-            if not isinstance(info, dict):
+            if not isinstance(info, dict) or not photos or done.get(drop.name) == fingerprint:
                 continue
             images = []
-            for photo in sorted(p for p in drop.iterdir() if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"})[:MAX_PHOTOS]:
+            for photo in photos:
                 try:
                     images.append(self.content.save_upload(photo.read_bytes()))
                 except (OSError, CmsError):
@@ -412,8 +418,8 @@ class ProductInbox:
             if not price:
                 price, old_price = suggest_prices(cost, None, None)
             text = " ".join([title, description])
-            item = {
-                "id": secrets.token_hex(4), "created": time.time(), "source": "chat", "link": "",
+            fields = {
+                "source": "chat", "link": "", "drop": drop.name,
                 "images": images, "names": [title] if title else [], "title": title, "names_from_photo": False,
                 "description": description, "price": price, "oldPrice": old_price, "cost": cost,
                 "categories": suggest_categories(self.content.categories(), text),
@@ -422,15 +428,25 @@ class ProductInbox:
             }
             with self._lock:
                 items = self._load()
-                items[item["id"]] = item
+                card = next((v for v in items.values() if v.get("drop") == drop.name), None)
+                if card is None and drop.name in done:  # a card made before cards kept their folder's name
+                    card = next((v for v in items.values() if v.get("source") == "chat" and not v.get("drop")), None)
+                if card is not None:  # still in «الوارد»: the same card, with the new photos and texts
+                    old_images = [u for u in card.get("images", []) if u not in images]
+                    card.update(fields)
+                else:
+                    old_images = []
+                    card = {"id": secrets.token_hex(4), "created": time.time(), **fields}
+                    items[card["id"]] = card
                 self._save(items)
-            done.add(drop.name)
-            added += 1
-        if added:
+            self._remove_images(old_images)
+            done[drop.name] = fingerprint
+            changed += 1
+        if changed:
             temp = done_path.with_suffix(".tmp")
-            temp.write_text(json.dumps(sorted(done)), encoding="utf-8")
+            temp.write_text(json.dumps(done), encoding="utf-8")
             os.replace(temp, done_path)
-        return added
+        return changed
 
     def _name_from_photo(self, item_id: str, image: str) -> None:
         """The card's name comes from the photo (Gemini), not from the supplier or Google."""

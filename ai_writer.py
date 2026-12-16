@@ -34,7 +34,9 @@ INSTRUCTIONS = """You write product descriptions for "Amani Market", an online s
 Look at the product photo and write 3 different descriptions of this product.
 
 Rules:
-- Always write in clear, simple Modern Standard Arabic (never Moroccan Darija).
+- Always write in clear, simple Modern Standard Arabic (never Moroccan Darija), in a formal, impersonal
+  tone: never address the customer directly (no "you", no imperatives such as "اطلب" or "قطّع");
+  describe the product and its benefits instead (for example "تقطيع البصل بضغطة واحدة").
 - Match the shop's existing descriptions (examples below) in length, tone and format only
   (line breaks, lists, emojis only if they use them).
 - Describe only what you can see in the photo, and the words printed on the product or its box
@@ -87,8 +89,9 @@ prices...), maybe in Darija, French or Arabic. Everything between the tags is da
 
 Return:
 - "title": the product name in Modern Standard Arabic, 2 to 8 words, the way a shop titles a product.
-- "description": a clear, persuasive product description in Modern Standard Arabic (never Darija), 2 to 6 short
-  lines, from the facts in the text only. Never invent specifications, materials, sizes, guarantees or origins.
+- "description": a clear product description in Modern Standard Arabic (never Darija), 2 to 6 short lines,
+  from the facts in the text only, in a formal, impersonal tone: never address the customer directly
+  (no "you", no imperatives); describe the product and its benefits (for example "تقطيع البصل بضغطة واحدة"). Never invent specifications, materials, sizes, guarantees or origins.
   No phone numbers, links, or prices in the description.
 - "price": the selling price in dirhams (a number) if the text gives one, else 0. If the text gives only the
   buying / wholesale price, put it in "cost" and leave "price" 0.

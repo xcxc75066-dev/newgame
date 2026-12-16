@@ -715,6 +715,7 @@
     draft.colors = draft.colors || [];
     draft.colors.forEach((g) => { delete g.photos; (g.options || []).forEach((o) => { delete o.default; delete o.gallery; }); }); // old photo settings
     draft.badges = draft.badges || [];
+    draft.packs = Array.isArray(draft.packs) ? draft.packs : [];
     draft.gallery = Array.isArray(draft.gallery) ? draft.gallery : [];
     draft.video = draft.video && draft.video.src ? draft.video : null;
     state.editing = { list, index, draft };
@@ -748,6 +749,7 @@
     renderVideo();
     renderDiscount();
     renderGroups();
+    renderPacks();
     renderBadges();
     renderCategoryChecks();
     renderTypeChecks();
@@ -1047,6 +1049,33 @@
     )));
   }
 
+  // Quantity offers: [{qty, price (for all the pieces), best (selected first)}]
+  const packName = (n) => (n === 1 ? 'قطعة وحدة' : `${n} قطع`);
+  function renderPacks() {
+    const draft = state.editing.draft;
+    const box = $('packsEditor');
+    if (!draft.packs.length) { box.replaceChildren(); return; }
+    box.replaceChildren(h('div', { class: 'pack-head' }, h('small', { text: 'عدد القطع' }), h('small', { text: 'الثمن ديالهم كاملين' })),
+      ...draft.packs.map((pack, i) => h('div', { class: 'option-row pack-row' },
+      h('input', { value: pack.qty ? String(pack.qty) : '', placeholder: 'عدد القطع', inputmode: 'numeric', dir: 'ltr', 'aria-label': 'عدد القطع', title: 'عدد القطع',
+        oninput: (e) => { pack.qty = parseInt(e.target.value, 10) || ''; markDirty(); } }),
+      h('input', { value: pack.price ? String(pack.price) : '', placeholder: 'الثمن ديالهم كاملين (DH)', inputmode: 'decimal', dir: 'ltr', 'aria-label': 'الثمن', title: 'الثمن ديال القطع كاملين',
+        oninput: (e) => { pack.price = Number(e.target.value.replace(',', '.')) || ''; markDirty(); } }),
+      h('button', { type: 'button', class: `chip${pack.best ? ' on' : ''}`, title: 'هادا اللي كيكون مختار من اللول', 'aria-pressed': String(!!pack.best),
+        onclick: () => { draft.packs.forEach((p) => { p.best = p === pack; }); markDirty(); renderPacks(); } }, pack.best ? '⭐ مختار' : '☆'),
+      h('button', { class: 'icon-btn danger', type: 'button', 'aria-label': 'حذف العرض', title: 'حذف العرض', icon: 'close',
+        onclick: () => { draft.packs.splice(i, 1); if (draft.packs.length && !draft.packs.some((p) => p.best)) draft.packs[0].best = true; markDirty(); renderPacks(); } }))));
+  }
+  $('addPackBtn').addEventListener('click', () => {
+    const draft = state.editing.draft;
+    if (draft.packs.length >= 5) return toast('الحد الأقصى 5 عروض.', 'error');
+    const used = draft.packs.map((p) => Number(p.qty) || 0);
+    const next = [1, 2, 3, 4, 5, 6, 10].find((n) => !used.includes(n)) || '';
+    draft.packs.push({ qty: next, price: '', best: !draft.packs.length });
+    markDirty();
+    renderPacks();
+  });
+
   // Colors / sizes are off for most products: the switch shows or removes them.
   $('f-hasOptions').addEventListener('change', (e) => {
     const draft = state.editing.draft;
@@ -1184,6 +1213,14 @@
       if (group.options.some((o) => !o.name.trim())) problems.push(`كل خيار فـ «${group.name || 'المجموعة'}» خاصو سمية`);
     });
     draft.badges.forEach((badge) => { if (!badge.label.trim()) problems.push('كل شارة خاصها نص'); });
+    const packQty = new Set();
+    draft.packs.forEach((pack) => {
+      const n = Number(pack.qty);
+      if (!(Number.isInteger(n) && n >= 1 && n <= 99)) problems.push('عدد القطع فكل عرض خاصو يكون بين 1 و 99');
+      else if (packQty.has(n)) problems.push(`عرض «${packName(n)}» مكرر`);
+      packQty.add(n);
+      if (!(Number(pack.price) > 0)) problems.push(`زيد الثمن ديال «${n ? packName(n) : 'العرض'}»`);
+    });
     return problems;
   }
 
@@ -1523,6 +1560,9 @@
     if (m.world && !m.morocco) facts.push(`🌍 برا ~${money(m.world)}`);
     if (item.cost) facts.push(`💼 ثمن الشرا ${money(item.cost)}`);
     if (m.brand) facts.push(`🏷 فيه ماركة: ${m.brand}`);
+    if (Array.isArray(item.packs) && item.packs.length) {
+      facts.push(`📦 عروض الكمية: ${item.packs.map((p) => `${p.best ? '⭐' : ''}${p.qty} بـ ${money(p.price)}`).join(' · ')}`);
+    }
 
     const title = h('input', { value: form.title, dir: 'auto', maxlength: '120', oninput: (e) => { form.title = e.target.value; } });
     const nameChips = h('div', { class: 'chips wrap' });

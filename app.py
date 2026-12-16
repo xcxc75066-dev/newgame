@@ -397,6 +397,39 @@ def _tracking_ids(value: Any) -> tuple[str, str]:
     )
 
 
+def pack_label(qty: int) -> str:
+    """«قطعة واحدة», «قطعتان», «3 قطع», «12 قطعة» (how many pieces an offer has)."""
+    if qty == 1:
+        return "قطعة واحدة"
+    if qty == 2:
+        return "قطعتان"
+    return f"{qty} قطع" if qty <= 10 else f"{qty} قطعة"
+
+
+PACK_GROUP = "العرض"
+
+
+def price_pack_from_catalog(
+    product: dict[str, Any], requested: Any, unit_price_cents: int, index: int
+) -> tuple[int, int, dict[str, Any]]:
+    """(pieces, line total in cents, the «العرض» variant) for the quantity offer the customer chose.
+    The offer's price is for all its pieces; a priced option (a size…) is added for each piece."""
+    packs = [p for p in product.get("packs") or [] if isinstance(p, dict)]
+    try:
+        wanted = int(requested)
+    except (TypeError, ValueError):
+        wanted = 0
+    pack = next((p for p in packs if int(p.get("qty") or 0) == wanted), None)
+    if pack is None:
+        raise OrderValidationError(f"items[{index}]: this offer is no longer available. Please refresh the page.")
+    base_cents = cents(product.get("price"), f"items[{index}].price")
+    extra_cents = unit_price_cents - base_cents  # the chosen options' extra, for one piece
+    total = cents(pack.get("price"), f"items[{index}].pack") + extra_cents * wanted
+    if total < 0:
+        raise OrderValidationError(f"items[{index}] has an invalid price.")
+    return wanted, total, {"group": PACK_GROUP, "option": pack_label(wanted), "priceAdd": 0}
+
+
 def validate_order_payload(
     payload: dict[str, Any], catalog: ProductCatalog | None = None
 ) -> dict[str, Any]:
@@ -446,6 +479,12 @@ def validate_order_payload(
             title = clean_text(product.get("title") or title, f"items[{index}].title", max_length=240)
             unit_price_cents, variants = price_item_from_catalog(product, variants, index)
         line_total_cents = quantity * unit_price_cents
+        if catalog is not None and item.get("pack") is not None:
+            # a quantity offer («3 قطع بـ 229»): the offer's price for all its pieces
+            quantity, line_total_cents, pack_variant = price_pack_from_catalog(
+                product, item.get("pack"), unit_price_cents, index)
+            unit_price_cents = round(line_total_cents / quantity)
+            variants = [pack_variant, *variants]
         calculated_total += line_total_cents
         items.append(
             {
@@ -1200,6 +1239,8 @@ class AmaniRequestHandler(BaseHTTPRequestHandler):
                 "gallery": [u for u in product.get("gallery") or [] if isinstance(u, str)],
                 "video": {"src": str(video.get("src") or ""), "poster": str(video.get("poster") or "")} if video and video.get("src") else None,
                 "colors": product.get("colors") or [],
+                "packs": [{"qty": p.get("qty"), "price": p.get("price"), "best": bool(p.get("best"))}
+                          for p in product.get("packs") or [] if isinstance(p, dict)],
                 "assistant": self.server.assistant.enabled(),
                 "questions": self.server.assistant.questions_for(product) if self.server.assistant.enabled() else [],
             }

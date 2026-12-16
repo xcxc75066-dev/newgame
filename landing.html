@@ -75,6 +75,19 @@
   .qty { display: flex; justify-content: space-between; align-items: center; margin: 6px 0 8px; font-weight: 700; font-size: .92rem; }
   .qty div { display: flex; align-items: center; gap: 14px; direction: ltr; }
   .qty button { width: 36px; height: 36px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; font-size: 1.2rem; cursor: pointer; }
+  .packs { display: grid; gap: 9px; margin: 4px 0 12px; }
+  .packs > p { margin: 0; font-weight: 700; font-size: .92rem; }
+  .pack { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; text-align: right; padding: 13px 14px; border-radius: 16px; border: 1.5px solid var(--line); background: #fff; color: var(--text); font: 400 .9rem Alexandria, sans-serif; cursor: pointer; }
+  .pack i { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #b9b9b9; }
+  .pack.on { border-color: var(--green); background: rgba(10,58,42,.05); box-shadow: 0 0 0 1px var(--green); }
+  .pack.on i { border: 6px solid var(--green); }
+  .pack .pk-name { flex: 1; font-weight: 700; }
+  .pack .pk-name small { display: block; font-weight: 400; color: var(--green); font-size: .78rem; margin-top: 3px; }
+  .pack .pk-price { text-align: left; direction: ltr; }
+  .pack .pk-price b { display: block; color: var(--green); font-size: 1.05rem; }
+  .pack .pk-price s { color: #9a9a9a; font-size: .8rem; }
+  .pack .pk-best { position: absolute; top: -10px; left: 14px; background: #c5a059; color: #fff; font-weight: 700; font-size: .7rem; padding: 3px 10px; border-radius: 999px; }
+  .pack:disabled { opacity: .4; cursor: default; }
   .total { display: flex; justify-content: space-between; font-weight: 700; font-size: .95rem; padding: 10px 0 2px; border-top: 1px dashed var(--line); }
   .total b { direction: ltr; color: var(--green); }
   .stock { color: var(--red); font-weight: 700; text-align: center; margin: 8px 0 0; font-size: .9rem; }
@@ -285,7 +298,7 @@
     const oldPrice = Number(product.oldPrice) > Number(product.price) ? Number(product.oldPrice) : 0;
     top.push(
       el('h1', { text: product.title }),
-      el('div', { class: 'price' }, el('b', { text: money(product.price), id: 'heroPrice' }), oldPrice ? el('s', { text: money(oldPrice) }) : null),
+      el('div', { class: 'price' }, el('b', { text: money(product.price), id: 'heroPrice' }), el('s', { text: oldPrice ? money(oldPrice) : '', id: 'heroOld' })),
       el('p', { class: 'promise', text: '🚚 التوصيل مجاني · 💵 الدفع عند الاستلام' }),
       el('div', { class: 'trust' }, el('span', { text: '🛡️ ضمان 15 يوماً' })),
       el('a', { class: 'cta', href: '#order', id: 'topBtn' }, 'اطلب الآن، وادفع عند الاستلام')
@@ -302,13 +315,31 @@
     let stock = null;
     const GROUP_NAMES = { size: 'المقاس', sizes: 'المقاس', taille: 'المقاس', pointure: 'المقاس', color: 'اللون', colour: 'اللون', colors: 'اللون', couleur: 'اللون', option: 'الخيار', style: 'النوع', model: 'الموديل' };
     const groupName = (name) => GROUP_NAMES[String(name || '').trim().toLowerCase()] || name;
-    const unit = () => Number(product.price) + groups.reduce((sum, g, i) => sum + Number(g.options[chosen[i]].priceAdd || 0), 0);
+    const extra = () => groups.reduce((sum, g, i) => sum + Number(g.options[chosen[i]].priceAdd || 0), 0);
+    const unit = () => Number(product.price) + extra();
+    // quantity offers («3 قطع بـ 229»): cards instead of the − 1 + buttons; the offer's price is for all its pieces
+    const packs = (Array.isArray(product.packs) ? product.packs : [])
+      .filter((p) => p && Number(p.qty) >= 1 && Number(p.price) > 0)
+      .map((p) => ({ qty: Number(p.qty), price: Number(p.price), best: !!p.best }));
+    let packAt = Math.max(0, packs.findIndex((p) => p.best));
+    if (packs.length) qty = packs[packAt].qty;
+    const onePiece = (packs.find((p) => p.qty === 1) || {}).price || 0;
+    const packLabel = (n) => (n === 1 ? 'قطعة واحدة' : n === 2 ? 'قطعتان' : n <= 10 ? `${n} قطع` : `${n} قطعة`);
+    const packTotal = (p) => p.price + extra() * p.qty;
+    // what the same pieces cost one by one (or the price before the offer, for the main offer)
+    const packBefore = (p) => {
+      const listed = p.best && Number(product.oldPrice) > Number(product.price) ? Number(product.oldPrice) + extra() * p.qty : 0;
+      const before = listed || (onePiece && p.qty > 1 ? (onePiece + extra()) * p.qty : 0);
+      return before > packTotal(p) ? before : 0;
+    };
+    const lineTotal = () => (packs.length ? packTotal(packs[packAt]) : unit() * qty);
 
     // ---------------- 📱 order on WhatsApp: a confirmation first (they are about to leave the page)
     const WA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1-.7-.3-1.4-.7-2-1.3-.5-.5-1-1.1-1.3-1.7-.1-.2 0-.4.1-.5l.4-.5.3-.4v-.4l-.8-1.9c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.5.1-.7.3-.2.3-.9.9-.9 2.2s.9 2.5 1 2.7c.1.2 1.8 2.8 4.4 3.9 1.6.7 2.3.8 3.1.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3z"/></svg>';
     function waMessage() {
       const picked = (typeof groups !== 'undefined' ? groups : []).map((g, i) => `${groupName(g.name)}: ${g.options[chosen[i]].name}`);
-      return ['السلام عليكم، بغيت نطلب:', product.title, `الثمن: ${money(unit() * qty)}${qty > 1 ? ` (الكمية: ${qty})` : ''}`, ...picked, location.origin + location.pathname].join('\n');
+      if (packs.length) picked.unshift(`العرض: ${packLabel(qty)}`);
+      return ['السلام عليكم، بغيت نطلب:', product.title, `الثمن: ${money(lineTotal())}${qty > 1 ? ` (الكمية: ${qty})` : ''}`, ...picked, location.origin + location.pathname].join('\n');
     }
     function waConfirm(from) {
       step(`wa_${from}`);
@@ -338,12 +369,40 @@
     const submit = el('button', { class: 'cta', type: 'submit', text: '✅ تأكيد الطلب' });
     const stickyBtn = document.getElementById('stickyBtn');
 
+    const packBox = el('div', { class: 'packs' });
+    function drawPacks() {
+      if (!packs.length) return;
+      const fits = (p) => !(Number.isInteger(stock) && stock > 0 && p.qty > stock);
+      if (!fits(packs[packAt])) {
+        const fit = packs.map((p, i) => i).filter((i) => fits(packs[i]));
+        if (fit.length) packAt = fit[fit.length - 1];
+      }
+      qty = packs[packAt].qty;
+      packBox.replaceChildren(el('p', { text: 'اختيار العرض' }), ...packs.map((p, i) => {
+        const before = packBefore(p);
+        const save = before ? Math.round(before - packTotal(p)) : 0;
+        return el('button', {
+          type: 'button', class: `pack${i === packAt ? ' on' : ''}`, disabled: !fits(p), 'aria-pressed': String(i === packAt),
+          onclick: () => { packAt = i; refresh(); step('pack'); }
+        },
+        el('i'),
+        el('span', { class: 'pk-name' }, packLabel(p.qty), save > 0 ? el('small', {}, 'توفير ', el('span', { dir: 'ltr', text: money(save) })) : null),
+        el('span', { class: 'pk-price' }, el('b', { text: money(packTotal(p)) }), before ? el('s', { text: money(before) }) : null),
+        p.best && packs.length > 1 ? el('span', { class: 'pk-best', text: '⭐ الأكثر طلباً' }) : null);
+      }));
+    }
+
     function refresh() {
-      if (Number.isInteger(stock) && stock > 0 && qty > stock) qty = stock;
+      if (packs.length) drawPacks();
+      else if (Number.isInteger(stock) && stock > 0 && qty > stock) qty = stock;
       qtyValue.textContent = String(qty);
-      totalValue.textContent = money(unit() * qty);
-      document.getElementById('heroPrice').textContent = money(unit());
-      stickyBtn.replaceChildren('🛒 اطلب الآن · ', el('span', { dir: 'ltr', text: money(unit() * qty) }));
+      totalValue.textContent = money(lineTotal());
+      document.getElementById('heroPrice').textContent = money(packs.length ? lineTotal() : unit());
+      if (packs.length) {
+        const before = packBefore(packs[packAt]);
+        document.getElementById('heroOld').textContent = before ? money(before) : '';
+      }
+      stickyBtn.replaceChildren('🛒 اطلب الآن · ', el('span', { dir: 'ltr', text: money(lineTotal()) }));
       const soldOut = stock === 0;
       submit.disabled = soldOut;
       stockLine.hidden = !(Number.isInteger(stock) && stock <= 10);
@@ -376,7 +435,7 @@
       el('p', { class: 'sub', text: 'سنتصل بك لتأكيد الطلب قبل إرساله' }),
       ...groupBoxes,
       name, phone, address,
-      el('div', { class: 'qty' }, el('span', { text: 'الكمية' }), el('div', {},
+      packs.length ? packBox : el('div', { class: 'qty' }, el('span', { text: 'الكمية' }), el('div', {},
         el('button', { type: 'button', 'aria-label': 'أنقص', text: '−', onclick: () => { qty = Math.max(1, qty - 1); refresh(); step('quantity'); } }),
         qtyValue,
         el('button', { type: 'button', 'aria-label': 'أضف', text: '+', onclick: () => { qty = Math.min(99, qty + 1); refresh(); step('quantity'); } }))),
@@ -437,7 +496,7 @@
     let sending = false;
     // "started the form" = tapped into a field (name, phone, address); a color or the quantity does not count
     form.addEventListener('focusin', (event) => {
-      if (!started && event.target && event.target.tagName === 'INPUT') { started = true; track('checkout_open'); amaniPixel('InitiateCheckout', { id: pid, name: product.title, mad: unit() * qty, qty }, 'checkout'); }
+      if (!started && event.target && event.target.tagName === 'INPUT') { started = true; track('checkout_open'); amaniPixel('InitiateCheckout', { id: pid, name: product.title, mad: lineTotal(), qty }, 'checkout'); }
     });
     name.addEventListener('input', () => step('typed_name'));
     phone.addEventListener('input', () => step('typed_phone'));
@@ -464,8 +523,9 @@
       const payload = {
         channel: 'website', currency: 'MAD',
         customer: { name: name.value.trim(), phone: phone.value.trim(), address: address.value.trim() },
-        items: [{ product_id: pid, title: product.title, image: product.image || '', variants, quantity: qty, unit_price: unit() }],
-        total: Number((unit() * qty).toFixed(2)),
+        items: [{ product_id: pid, title: product.title, image: product.image || '', variants, quantity: qty,
+          unit_price: Number((lineTotal() / qty).toFixed(2)), ...(packs.length ? { pack: qty } : {}) }],
+        total: Number(lineTotal().toFixed(2)),
         tracking: { v: id.v, s: id.s },
         ...(ownerKey() ? { me: ownerKey() } : {})
       };
@@ -579,7 +639,7 @@
     }
 
     // ---------------- statistics: the visit, the product, the time on it
-    amaniPixel('ViewContent', { id: pid, name: product.title, mad: unit() }, 'view');
+    amaniPixel('ViewContent', { id: pid, name: product.title, mad: packs.length ? lineTotal() : unit() }, 'view');
     track('product_view', { product: pid }); // also records the visit when the session is new
     step('open');
     const scrollMarks = [25, 50, 75, 100];
@@ -672,7 +732,7 @@
       exitBox = el('div', { class: 'exit-pop', role: 'dialog', 'aria-modal': 'true' }, el('div', { class: 'exit-card' },
         close,
         el('p', { class: 'exit-title', text: 'يبدو أنك لا زلت لم ترسل الطلب' }),
-        el('p', { class: 'exit-sub', text: `${product.title}${picked ? ` · ${picked}` : ''} · ${money(unit() * qty)}` }),
+        el('p', { class: 'exit-sub', text: `${product.title}${picked ? ` · ${picked}` : ''} · ${money(lineTotal())}` }),
         send));
       send.addEventListener('click', async () => {
         step('exit_send');

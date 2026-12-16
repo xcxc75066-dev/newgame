@@ -31,7 +31,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from cms_backend import CmsError, MAX_GALLERY_IMAGES
+from cms_backend import CmsError, MAX_GALLERY_IMAGES, clean_product_packs
 
 MAX_ITEMS = 150
 ITEM_DAYS = 30
@@ -418,8 +418,12 @@ class ProductInbox:
             if not price:
                 price, old_price = suggest_prices(cost, None, None)
             text = " ".join([title, description])
+            try:  # quantity offers: [{"qty": 3, "price": 229, "best": true}]
+                packs = clean_product_packs(info.get("packs"))
+            except CmsError:
+                packs = []
             fields = {
-                "source": "chat", "link": "", "drop": drop.name,
+                "source": "chat", "link": "", "drop": drop.name, "packs": packs,
                 "images": images, "names": [title] if title else [], "title": title, "names_from_photo": False,
                 "description": description, "price": price, "oldPrice": old_price, "cost": cost,
                 "categories": suggest_categories(self.content.categories(), text),
@@ -517,6 +521,7 @@ class ProductInbox:
                 "video": None,
                 "badges": [],
                 "colors": _options(payload.get("colors")),
+                "packs": item.get("packs") or [],
                 "hidden": bool(payload.get("hidden")),
                 "addedAt": date.today().isoformat(),
                 "categories": [c for c in dict.fromkeys(str(x) for x in wanted) if c in known],
